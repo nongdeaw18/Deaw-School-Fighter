@@ -420,24 +420,25 @@ class ChibiGunboundApp {
   async refreshLeaderboard() {
     const listEl = document.getElementById("leaderboard-list");
     if (!listEl) return;
-    listEl.innerHTML = `<div class="muted-msg">กำลังโหลดอันดับ...</div>`;
+    listEl.innerHTML = `<div class="muted-msg">กำลังโหลดทำเนียบผู้เล่นที่เก่งที่สุด...</div>`;
     const rows = await fetchLeaderboard(15);
     if (rows.length === 0) {
-      listEl.innerHTML = `<div class="muted-msg">ยังไม่มีสถิติผู้เล่น เริ่มลุยด่านแรกเพื่อบันทึกชื่อขึ้นตารางอันดับ!</div>`;
+      listEl.innerHTML = `<div class="muted-msg">ยังไม่มีสถิติผู้เล่น กด "เริ่มเกมลุยด่านทันที" เพื่อขึ้นครองอันดับ #1 คนแรก!</div>`;
       return;
     }
+    const medalFor = (i) => (i === 0 ? "🥇 #1" : i === 1 ? "🥈 #2" : i === 2 ? "🥉 #3" : `#${i + 1}`);
     listEl.innerHTML = rows
       .map(
         (r, idx) => `
-      <div class="lb-row">
-        <span class="lb-rank">#${idx + 1}</span>
+      <div class="lb-row ${idx < 3 ? `top-${idx + 1}` : ""}">
+        <span class="lb-rank">${medalFor(idx)}</span>
         <img class="lb-avatar" src="${r.headUrl || createDefaultHeadDataUrl()}" alt="" />
         <div class="lb-info">
-          <strong>${r.name}</strong>
+          <strong>${r.name} ${idx === 0 ? "👑" : ""}</strong>
           <small>LV.${r.level || 1} ${r.className || ""} • เคลียร์ด่าน ${r.maxStage || 0}</small>
         </div>
         <div class="lb-score">
-          <strong>${(r.score || 0).toLocaleString()}</strong>
+          <strong>${(r.score || 0).toLocaleString()} แต้ม</strong>
           <small>${r.wins || 0} ชนะ</small>
         </div>
       </div>
@@ -478,8 +479,12 @@ class ChibiGunboundApp {
         btn.classList.add("active");
         document.querySelectorAll(".lobby-tab-panel").forEach((p) => p.classList.add("hidden"));
         document.getElementById(`panel-${tab}`)?.classList.remove("hidden");
-        if (tab === "leaderboard") this.refreshLeaderboard();
+        if (tab === "play") this.refreshLeaderboard();
       });
+    });
+
+    document.getElementById("btn-refresh-lb")?.addEventListener("click", () => {
+      this.refreshLeaderboard();
     });
 
     document.getElementById("pilot-name-input")?.addEventListener("change", (e) => {

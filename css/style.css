@@ -460,18 +460,35 @@ body {
   gap: 8px;
 }
 
-.random-env-info-box {
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px dashed rgba(125, 211, 252, 0.35);
-  border-radius: 11px;
+.home-leaderboard-box {
+  background: rgba(11, 18, 34, 0.78);
+  border: 1px solid rgba(251, 191, 36, 0.32);
+  border-radius: 12px;
   padding: 12px 14px;
 }
-.random-env-badge {
-  display: inline-block;
-  font-size: 0.76rem;
-  font-weight: 800;
-  color: #7dd3fc;
-  margin-bottom: 4px;
+.home-lb-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.leaderboard-list {
+  max-height: 270px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.lb-row.top-1 {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(30, 41, 70, 0.85));
+  border-color: rgba(250, 204, 21, 0.65);
+}
+.lb-row.top-2 {
+  background: linear-gradient(135deg, rgba(148, 163, 184, 0.2), rgba(30, 41, 70, 0.8));
+  border-color: rgba(203, 213, 225, 0.45);
+}
+.lb-row.top-3 {
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.22), rgba(30, 41, 70, 0.8));
+  border-color: rgba(251, 146, 60, 0.45);
 }
 .env-chip {
   display: flex;
@@ -845,11 +862,17 @@ body {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
+  gap: 8px;
   pointer-events: none;
   z-index: 20;
 }
 .hud-bottom-overlay > * {
   pointer-events: auto;
+}
+.bottom-turn-card {
+  flex: 0 1 285px;
+  min-width: 145px;
+  margin-bottom: 2px;
 }
 
 /* Bottom-Left Compact Joystick Pod */

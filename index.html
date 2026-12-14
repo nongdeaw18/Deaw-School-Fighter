@@ -73,22 +73,21 @@
         <div id="mobile-selector-list" class="mobile-selector-list"></div>
       </section>
 
-      <!-- Right: Environment/Weather Customizer + Play Modes -->
+      <!-- Right: Play Modes + Immediate Live Leaderboard -->
       <section class="card modes-card">
         <nav class="tab-bar">
-          <button type="button" class="tab-btn active" data-lobby-tab="play">🚀 เข้าสู่สนามรบ</button>
+          <button type="button" class="tab-btn active" data-lobby-tab="play">🚀 เริ่มเล่นเกม</button>
           <button type="button" class="tab-btn" data-lobby-tab="multi">🌐 Multiplayer 1v1 / 2v2</button>
-          <button type="button" class="tab-btn" data-lobby-tab="leaderboard">🏆 ตารางอันดับ</button>
         </nav>
 
-        <!-- Clean Play & Environment Panel (No Stage Picker Clutter!) -->
+        <!-- Clean Play Panel + Immediate Leaderboard Below Start Button -->
         <div id="panel-play" class="lobby-tab-panel">
           <!-- Hero Launch Card -->
           <div class="campaign-launch-banner">
             <div class="campaign-info">
               <span class="campaign-pill" id="campaign-progress-badge">CAMPAIGN • ด่านถัดไป #1</span>
               <h2 id="campaign-boss-title">พร้อมปะทะบอสและมอนสเตอร์ประจำด่าน!</h2>
-              <p class="muted-msg">ชนะเพื่อปลดล็อกบอสถัดไปอัตโนมัติ เก็บ EXP เลื่อนคลาสยานขั้นสูงโดยคงหัวคนจริงไว้</p>
+              <p class="muted-msg">🎲 สุ่มฉาก &amp; สภาพภูมิอากาศอัตโนมัติ พร้อมระบบน้ำท่วม/ลาวาหนีตายสูงขึ้นทุกเทิร์น!</p>
             </div>
             <div class="campaign-launch-btns">
               <button id="btn-start-campaign" type="button" class="btn btn-fire-lg">
@@ -100,12 +99,13 @@
             </div>
           </div>
 
-          <!-- Random Weather & Rising Hazard Feature Card -->
-          <div class="random-env-info-box">
-            <div class="random-env-badge">🎲 ระบบสุ่มสนามรบ &amp; ภัยพิบัติอัตโนมัติ</div>
-            <p class="muted-msg">
-              ทุกแมตช์จะสุ่ม <strong>ฉากพื้นหลัง</strong> และ <strong>สภาพภูมิอากาศ</strong> (พายุฝน, หิมะเยือกแข็ง, เถ้าภูเขาไฟ, จันทรุปราคา ฯลฯ) พร้อมระบบ <strong>น้ำท่วม / ลาวาหลอมเหลวหนีตาย</strong> ที่สูงขึ้นทุกเทิร์นเพื่อบีบพื้นที่ให้เกมจบไวและเร้าใจ!
-            </p>
+          <!-- Live Leaderboard Shown Directly Below Start Game! -->
+          <div class="home-leaderboard-box">
+            <div class="home-lb-header">
+              <div class="sub-heading" style="margin:0;">🏆 ทำเนียบผู้เล่นที่เก่งที่สุด (TOP LEADERBOARD)</div>
+              <button id="btn-refresh-lb" type="button" class="btn btn-outline btn-sm">🔄 อัปเดต</button>
+            </div>
+            <div id="leaderboard-list" class="leaderboard-list"></div>
           </div>
         </div>
 
@@ -139,12 +139,6 @@
             <div class="muted-msg">ยังไม่มีห้องออนไลน์ กด "สร้างห้องออนไลน์" เพื่อเปิดห้องใหม่ได้เลย!</div>
           </div>
         </div>
-
-        <!-- Leaderboard Panel -->
-        <div id="panel-leaderboard" class="lobby-tab-panel hidden">
-          <div class="sub-heading">ตารางอันดับสุดยอดพลปืนใหญ่ (game_data/leaderboard)</div>
-          <div id="leaderboard-list" class="leaderboard-list"></div>
-        </div>
       </section>
     </main>
   </div>
@@ -156,7 +150,7 @@
     <!-- Full-screen Canvas World -->
     <canvas id="game-canvas"></canvas>
 
-    <!-- TOP FLOATING HUD -->
+    <!-- TOP FLOATING HUD (เหลือเฉพาะการ์ด HP ซ้าย-ขวา เปิดท้องฟ้าตรงกลางโล่ง 100%!) -->
     <div class="hud-top-overlay">
       <!-- Top-Left: TEAM ALPHA Card (พร้อม Live Canvas Portrait แสดงหัวโน/หัวปูด/ตาเข/ตาบวม!) -->
       <div class="team-hud-card team-alpha-card">
@@ -172,22 +166,6 @@
             <div id="hud-alpha-hp-fill" class="team-hp-fill alpha-fill"></div>
           </div>
           <div id="hud-alpha-roster" class="team-roster-line">• Commander (1000)</div>
-        </div>
-      </div>
-
-      <!-- Top-Center: Turn + Wind + Timer + Random Environment/Hazard Info -->
-      <div class="center-turn-card">
-        <div id="hud-turn-title" class="turn-headline">เทิร์น #1: Commander (ALPHA)</div>
-        <div class="wind-timer-row">
-          <span class="wind-label">WIND</span>
-          <span id="hud-wind-arrow" class="wind-dir-icon">➜</span>
-          <strong id="hud-wind-text" class="wind-val">4</strong>
-          <span class="sep-dot"></span>
-          <span class="timer-icon">⏱</span>
-          <strong id="hud-timer-text" class="timer-val">20</strong>
-        </div>
-        <div id="hud-env-pill" class="env-banner-pill">
-          🌙 ซากวิหารจันทรุปราคาสีเลือด • แรงโน้มถ่วงหนัก +25%
         </div>
       </div>
 
@@ -217,7 +195,7 @@
       </div>
     </div>
 
-    <!-- BOTTOM FLOATING HUD (ไม่มีแถบ POWER ตรงกลาง เพื่อให้เห็นสนามรบเต็มตา!) -->
+    <!-- BOTTOM FLOATING HUD (ซ้าย: จอยเดิน/เล็ง | กลางล่าง: บอกเทิร์น & แรงลม | ขวา: อาวุธ & ปุ่ม FIRE %) -->
     <div class="hud-bottom-overlay">
       <!-- Bottom-Left: Fuel + Angle + Virtual Radar Joystick -->
       <div class="left-joy-card">
@@ -245,6 +223,22 @@
           <div class="radar-cross-h"></div>
           <div class="radar-cross-v"></div>
           <div id="joystick-knob" class="joystick-knob">🎯</div>
+        </div>
+      </div>
+
+      <!-- Bottom-Center: Turn + Wind + Timer + Random Environment/Hazard Info -->
+      <div class="center-turn-card bottom-turn-card">
+        <div id="hud-turn-title" class="turn-headline">เทิร์น #1: Commander (ALPHA)</div>
+        <div class="wind-timer-row">
+          <span class="wind-label">WIND</span>
+          <span id="hud-wind-arrow" class="wind-dir-icon">➜</span>
+          <strong id="hud-wind-text" class="wind-val">4</strong>
+          <span class="sep-dot"></span>
+          <span class="timer-icon">⏱</span>
+          <strong id="hud-timer-text" class="timer-val">20</strong>
+        </div>
+        <div id="hud-env-pill" class="env-banner-pill">
+          🌙 ซากวิหารจันทรุปราคาสีเลือด • แรงโน้มถ่วงหนัก +25%
         </div>
       </div>
 
