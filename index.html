@@ -7,6 +7,20 @@
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
+  <!-- ===================================================================== -->
+  <!-- LANDSCAPE-ONLY ENFORCEMENT OVERLAY (บังคับเล่นแนวนอนเท่านั้น) -->
+  <!-- ===================================================================== -->
+  <div id="landscape-lock-overlay" class="landscape-lock-overlay">
+    <div class="landscape-lock-card">
+      <div class="rotate-phone-icon">📱↻</div>
+      <h2>กรุณาหมุนหน้าจอเป็นแนวนอน</h2>
+      <p>เกม Chibi Gunbound ออกแบบมาสำหรับการเล่นในมุมมองแนวนอน (Landscape) เท่านั้น เพื่อให้เห็นวิถีกระสุนและสนามรบเต็มตา</p>
+      <button id="btn-request-fullscreen" type="button" class="btn btn-gold">
+        ⛶ ขยายเต็มจอ &amp; ล็อกแนวนอน
+      </button>
+    </div>
+  </div>
+
   <div id="toast-banner" class="toast-banner hidden"></div>
 
   <!-- ===================================================================== -->
@@ -197,6 +211,7 @@
         </div>
 
         <div class="quick-icon-bar">
+          <button id="btn-fullscreen-hud" type="button" class="icon-sq-btn" title="เต็มจอ">⛶</button>
           <button id="btn-toggle-sound" type="button" class="icon-sq-btn" title="เปิด/ปิดเสียง">🔊</button>
           <button id="btn-open-env-modal" type="button" class="icon-sq-btn" title="เปลี่ยนพื้นหลัง & สภาพอากาศ">⚙️</button>
           <button id="btn-exit-battle" type="button" class="icon-sq-btn" title="ออกจากสนามรบ">✕</button>
@@ -204,7 +219,7 @@
       </div>
     </div>
 
-    <!-- BOTTOM FLOATING HUD -->
+    <!-- BOTTOM FLOATING HUD (ไม่มีแถบ POWER ตรงกลาง เพื่อให้เห็นสนามรบเต็มตา!) -->
     <div class="hud-bottom-overlay">
       <!-- Bottom-Left: Fuel + Angle + Virtual Radar Joystick -->
       <div class="left-joy-card">
@@ -216,7 +231,7 @@
             </div>
           </div>
           <div class="angle-box">
-            <span>มุมเล็ง</span>
+            <span>มุม</span>
             <strong id="hud-angle-val">45°</strong>
           </div>
           <button id="btn-use-cleanse" type="button" class="joy-cleanse-pill hidden">
@@ -235,24 +250,7 @@
         </div>
       </div>
 
-      <!-- Bottom-Center: POWER Charge Bar + Keyboard Hint -->
-      <div class="center-power-wrap">
-        <div class="power-card">
-          <div class="power-header">
-            <span class="power-label">⚡ POWER</span>
-            <strong id="hud-power-pct" class="power-pct">0%</strong>
-          </div>
-          <div class="power-track">
-            <div id="hud-power-fill" class="power-fill"></div>
-            <div id="hud-power-last" class="power-last-marker" title="แรงยิงรอบก่อน"></div>
-          </div>
-        </div>
-        <div class="keyboard-hint">
-          คีย์บอร์ด: A/D เดิน • W/S ปรับมุม • กด Space ค้างเพื่อชาร์จยิง • 1-6 เลือกอาวุธ
-        </div>
-      </div>
-
-      <!-- Bottom-Right: 3x2 Tactical Weapon/Skill Grid + Circular FIRE Button -->
+      <!-- Bottom-Right: 3x2 Tactical Weapon/Skill Grid + Dynamic Color/Percent FIRE Button -->
       <div class="right-arsenal-card">
         <div class="weapon-grid">
           <button type="button" class="weapon-slot active" data-weapon-slot="1" id="wslot-1">
@@ -276,7 +274,7 @@
             <span class="w-name" id="wname-4">Net</span>
           </button>
           <button type="button" class="weapon-slot" data-weapon-slot="5" id="wslot-5">
-            <span class="w-ammo" id="wammo-5">0</span>
+            <span class="w-ammo" id="wammo-5">0%</span>
             <span class="w-icon">☢️</span>
             <span class="w-name">Mega</span>
           </button>
@@ -287,9 +285,11 @@
           </button>
         </div>
 
-        <button id="btn-fire-charge" type="button" class="round-fire-btn">
-          <span class="fire-main">FIRE</span>
-          <small class="fire-sub">กดค้างชาร์จ</small>
+        <button id="btn-fire-charge" type="button" class="round-fire-btn" data-power-tier="idle">
+          <div class="fire-inner">
+            <span id="fire-btn-main" class="fire-main">FIRE</span>
+            <small id="fire-btn-sub" class="fire-sub">กดค้างชาร์จ</small>
+          </div>
         </button>
       </div>
     </div>

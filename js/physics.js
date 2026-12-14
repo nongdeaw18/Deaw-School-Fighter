@@ -7,11 +7,11 @@
 
 import { MAP_THEMES } from "./game-data.js";
 
-export const WORLD_WIDTH = 1280;
-export const WORLD_HEIGHT = 720;
-export const GRAVITY = 520; // base px / s^2
+export const WORLD_WIDTH = 1360;
+export const WORLD_HEIGHT = 600;
+export const GRAVITY = 500; // base px / s^2
 export const WIND_ACCEL_SCALE = 15;
-export const MAX_LAUNCH_SPEED = 960;
+export const MAX_LAUNCH_SPEED = 940;
 
 export function createSeededRandom(seed) {
   let a = (seed >>> 0) || 1337;
@@ -62,21 +62,20 @@ export class TerrainMap {
     const rng = createSeededRandom(this.seed);
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // สร้างสันเขาแบบเหลี่ยมมนสลับยอดแหลมสไตล์เกม Artillery สมัยใหม่
+    // สร้างสันเขาให้อยู่โซนกลางจอ (y = 235..415) เพื่อไม่ให้ปุ่มมุมล่างซ้าย/ขวาบังตัวละครบนมือถือแนวนอน
     const numAnchors = 11;
     const anchors = [];
     for (let i = 0; i <= numAnchors; i++) {
       const t = i / numAnchors;
       const ax = t * this.width;
-      // ตรงกลางเป็นยอดเขาสูง ซ้าย-ขวาเป็นแอ่งยืนยิงกันได้สมดุล
-      const centerPeak = Math.sin(t * Math.PI) * 115;
-      const wave = (rng() - 0.48) * 145;
-      let ay = 470 - centerPeak + wave;
-      // ล็อกพื้นที่ยืนฝั่งซ้ายและขวาไม่ให้สูงหรือต่ำเกินไป
-      if (i === 1 || i === 2 || i === numAnchors - 1 || i === numAnchors - 2) {
-        ay = 435 + (rng() - 0.5) * 65;
+      const centerPeak = Math.sin(t * Math.PI) * 95;
+      const wave = (rng() - 0.48) * 115;
+      let ay = 385 - centerPeak + wave;
+      // ล็อกแท่นยืนฝั่งซ้ายและขวาให้อยู่สูงพ้นแผงควบคุมด้านล่างเสมอ
+      if (i <= 2 || i >= numAnchors - 2) {
+        ay = 345 + (rng() - 0.5) * 44;
       }
-      ay = Math.max(275, Math.min(555, ay));
+      ay = Math.max(225, Math.min(430, ay));
       anchors.push({ x: ax, y: ay });
     }
 

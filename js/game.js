@@ -150,6 +150,7 @@ class ChibiGunboundApp {
     this.chargeRatio = 0;
     this.chargeDir = 1;
     this.lastPowerRatio = 0.5;
+    this.hasFiredOnce = false;
     this.holdInput = { left: false, right: false, angleUp: false, angleDown: false };
     this.joyVector = { x: 0, y: 0, active: false, pointerId: null };
     this.dragAim = { active: false, pointerId: null };
@@ -590,7 +591,24 @@ class ChibiGunboundApp {
       document.getElementById("room-waiting-box")?.classList.add("hidden");
     });
 
-    // Top-right Battle Quick Buttons (Sound, Settings/Weather Modal, Exit)
+    // Top-right Battle Quick Buttons (Fullscreen+Landscape, Sound, Settings/Weather Modal, Exit)
+    const toggleLandscapeFullscreen = async () => {
+      try {
+        if (!document.fullscreenElement) {
+          await document.documentElement.requestFullscreen();
+          if (screen.orientation && screen.orientation.lock) {
+            await screen.orientation.lock("landscape").catch(() => {});
+          }
+        } else {
+          await document.exitFullscreen();
+        }
+      } catch {
+        this.showToast("กรุณาหมุนโทรศัพท์เป็นแนวนอนเพื่อมุมมองที่ดีที่สุด");
+      }
+    };
+    document.getElementById("btn-request-fullscreen")?.addEventListener("click", toggleLandscapeFullscreen);
+    document.getElementById("btn-fullscreen-hud")?.addEventListener("click", toggleLandscapeFullscreen);
+
     document.getElementById("btn-toggle-sound")?.addEventListener("click", (e) => {
       this.sfx.muted = !this.sfx.muted;
       e.currentTarget.textContent = this.sfx.muted ? "🔇" : "🔊";
@@ -830,7 +848,7 @@ class ChibiGunboundApp {
       team: 0,
       isAI: false,
       isLocalControl: true,
-      x: 260,
+      x: 280,
       facing: 1,
       headUrl: this.reactionHeads.urls.idle,
       reactionHeads: this.reactionHeads.urls
@@ -842,7 +860,7 @@ class ChibiGunboundApp {
       team: 1,
       isAI: true,
       isLocalControl: false,
-      x: 1010,
+      x: 1080,
       facing: -1,
       headUrl:
         monster.headUrl ||
@@ -879,7 +897,7 @@ class ChibiGunboundApp {
       name: this.profile.name,
       team: 0,
       isLocalControl: true,
-      x: 260,
+      x: 280,
       facing: 1,
       headUrl: this.reactionHeads.urls.idle,
       reactionHeads: this.reactionHeads.urls
@@ -891,7 +909,7 @@ class ChibiGunboundApp {
       name: "CyberBot",
       team: 1,
       isLocalControl: true,
-      x: 1010,
+      x: 1080,
       facing: -1,
       headUrl: createDefaultHeadDataUrl({ hair: "#dc2626", accessory: "horns" })
     });
@@ -1251,6 +1269,9 @@ class ChibiGunboundApp {
     this.phase = "firing";
     this.isCharging = false;
     this.lastPowerRatio = powerRatio;
+    if (unit.isLocalControl) {
+      this.hasFiredOnce = true;
+    }
 
     if (this.mode === "multiplayer" && unit.id === this.mp.playerId) {
       this.mp.broadcastShot({
@@ -1992,28 +2013,58 @@ class ChibiGunboundApp {
       setSlot(6, `${active.ammo.barrage}`, active.ammo.barrage > 0);
     }
 
-    // 5. Bottom-Center Power Charge Bar
-    const pct = this.isCharging ? Math.round(this.chargeRatio * 100) : 0;
-    const powerFill = document.getElementById("hud-power-fill");
-    const powerPct = document.getElementById("hud-power-pct");
-    const powerLast = document.getElementById("hud-power-last");
-    if (powerFill) powerFill.style.width = `${pct}%`;
-    if (powerPct) powerPct.textContent = `${pct}%`;
-    if (powerLast) powerLast.style.left = `${(this.lastPowerRatio * 100).toFixed(1)}%`;
+    // 5. Dynamic FIRE Button (แสดง % ความแรง + เปลี่ยนสีตามลำดับ ฟ้า -> เขียว -> เหลือง -> ส้ม -> แดง)
+    const fireBtn = document.getElementById("btn-fire-charge");
+    const fireMain = document.getElementById("fire-btn-main");
+    const fireSub = document.getElementById("fire-btn-sub");
+    if (fireBtn && fireMain && fireSub) {
+      if (this.isCharging) {
+        const pct = Math.max(1, Math.round(this.chargeRatio * 100));
+        const tier =
+          pct <= 25 ? "t1" : pct <= 50 ? "t2" : pct <= 75 ? "t3" : pct <= 90 ? "t4" : "t5";
+        const tierLabel =
+          pct <= 25
+            ? "เบา"
+            : pct <= 50
+            ? "ปานกลาง"
+            : pct <= 75
+            ? "แรง"
+            : pct <= 90
+            ? "แรงสูง"
+            : "เต็มพิกัด!";
+        fireBtn.dataset.powerTier = tier;
+        fireBtn.style.setProperty("--charge-deg", `${(pct * 3.6).toFixed(1)}deg`);
+        fireMain.textContent = `${pct}%`;
+        fireSub.textContent = tierLabel;
+      } else {
+        fireBtn.dataset.powerTier = "idle";
+        fireBtn.style.setProperty("--charge-deg", "0deg");
+        fireMain.textContent = "FIRE";
+        fireSub.textContent = this.hasFiredOnce
+          ? `ล่าสุด ${Math.round(this.lastPowerRatio * 100)}%`
+          : "กดค้างชาร์จ";
+      }
+    }
+
+    // ซิงก์สีพื้นหลังขอบจอให้กลืนเป็นเนื้อเดียวกับท้องฟ้าของฉากปัจจุบัน
+    const battleScreen = document.getElementById("battle-screen");
+    if (battleScreen && this.terrain?.theme?.skyTop) {
+      battleScreen.style.background = `linear-gradient(180deg, ${this.terrain.theme.skyTop} 0%, ${this.terrain.theme.deepColor} 100%)`;
+    }
   }
 
   // =========================================================================
   // Controls: Virtual Analog Radar Joystick + 6-Slot Arsenal + Canvas Aim + Keyboard
   // =========================================================================
   bindBattleControls() {
-    // 1. Virtual Analog Radar Joystick
+    // 1. Virtual Analog Radar Joystick (รองรับขนาดย่ออัตโนมัติบนจอมือถือแนวนอน)
     const joyPad = document.getElementById("virtual-joystick");
     const joyKnob = document.getElementById("joystick-knob");
-    const maxRadius = 34;
 
     const updateJoystick = (clientX, clientY) => {
       if (!joyPad || !joyKnob) return;
       const rect = joyPad.getBoundingClientRect();
+      const maxRadius = Math.max(18, rect.width * 0.32);
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
       let dx = clientX - cx;
@@ -2092,13 +2143,12 @@ class ChibiGunboundApp {
       fireBtn.addEventListener("pointercancel", releaseCharge);
     }
 
-    // 5. Direct Canvas Drag Aiming
+    // 5. Direct Canvas Drag Aiming (พิกัดตรงกับ object-fit: contain ทุกสัดส่วนหน้าจอ)
     const updateAimFromClientPoint = (clientX, clientY) => {
       const active = this.getActiveUnit();
       if (!active || !active.isLocalControl || this.phase !== "aim" || active.statuses.stunTurns > 0) return;
       const rect = this.canvas.getBoundingClientRect();
-      // Account for object-fit: cover coordinate mapping
-      const scale = Math.max(rect.width / WORLD_WIDTH, rect.height / WORLD_HEIGHT);
+      const scale = Math.min(rect.width / WORLD_WIDTH, rect.height / WORLD_HEIGHT);
       const dispW = WORLD_WIDTH * scale;
       const dispH = WORLD_HEIGHT * scale;
       const offsetX = (rect.width - dispW) / 2;
