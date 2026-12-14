@@ -145,7 +145,7 @@ export function drawLayeredChibi(
     };
 
     ctx.save();
-    const headBaseSize = 46 * ht.scale;
+    const headBaseSize = 53 * ht.scale;
     const chargeSquash = reaction === "charging" ? 1 + Math.sin(time * 22) * 0.05 : 1;
     ctx.translate(ht.offsetX, ht.offsetY + bob * 1.2 - 10);
     ctx.rotate((ht.rotation * Math.PI) / 180);
@@ -309,11 +309,10 @@ export function renderPortraitDisplay(
   ctx.fillStyle = bg;
   ctx.fillRect(-6, -6, w + 12, h + 12);
 
-  // รูปใบหน้าผู้เล่น/บอส (ย่อลงเล็กน้อยด้านบนเพื่อให้มีพื้นที่เห็น "หัวโนปูด" ชัดๆ!)
+  // รูปใบหน้าผู้เล่นที่อัปโหลดมา วาดเต็มกรอบสี่เหลี่ยมคมชัด เห็นหน้าคนจริงชัดเจน 100%!
   const headImg = getCachedImage(headUrl);
   if (headImg) {
-    const drawPad = hitCount > 0 || isFreshHit ? 8 : 2;
-    ctx.drawImage(headImg, drawPad * 0.5, drawPad, w - drawPad, h - drawPad);
+    ctx.drawImage(headImg, 0, 2, w, h - 2);
   } else {
     ctx.fillStyle = "#fed7aa";
     ctx.beginPath();
@@ -321,108 +320,98 @@ export function renderPortraitDisplay(
     ctx.fill();
   }
 
-  // แสงกะพริบแดงตอนเพิ่งโดนระเบิดสดๆ
+  // แสงกะพริบแดงบางๆ ตอนเพิ่งโดนระเบิดสดๆ
   if (isFreshHit) {
-    ctx.fillStyle = `rgba(244, 63, 94, ${0.22 + 0.15 * Math.sin(time * 28)})`;
+    ctx.fillStyle = `rgba(244, 63, 94, ${0.18 + 0.12 * Math.sin(time * 28)})`;
     ctx.fillRect(0, 0, w, h);
   }
 
   const showSwollenEye = isFreshHit || hitCount >= 1 || lostRatio >= 0.12;
-  const showCrossEyes = isFreshHit || hitCount >= 2 || lostRatio >= 0.32;
+  const showCrossEyes = isFreshHit || lostRatio >= 0.65;
   const showHeadBump = isFreshHit || hitCount >= 1 || lostRatio >= 0.1;
   const showDoubleBump = (isFreshHit && hitCount >= 2) || hitCount >= 2 || lostRatio >= 0.45;
   const showBothSwollen = hitCount >= 3 || lostRatio >= 0.6;
 
-  // 1. ตาบวมช้ำ (Swollen Black-and-Blue Puffy Eye)
+  // 1. ตาบวมช้ำแบบโปร่งแสง (เห็นดวงตาและใบหน้าจริงชัดเจน ไม่ทึบบังหน้า!)
   if (showSwollenEye) {
     const drawBruise = (ex, ey) => {
       ctx.save();
-      ctx.fillStyle = "rgba(88, 28, 135, 0.58)";
+      ctx.fillStyle = "rgba(126, 34, 206, 0.28)";
       ctx.beginPath();
-      ctx.ellipse(ex, ey + 2, w * 0.145, h * 0.12, -0.15, 0, Math.PI * 2);
+      ctx.ellipse(ex, ey + 3, w * 0.13, h * 0.09, -0.12, 0, Math.PI * 2);
       ctx.fill();
 
-      // ถุงใต้ตาบวมตุ่ยสีชมพูม่วง
-      ctx.fillStyle = "rgba(190, 24, 93, 0.68)";
-      ctx.strokeStyle = "rgba(76, 5, 25, 0.8)";
-      ctx.lineWidth = 1.5;
+      // เส้นขอบถุงใต้ตาบวมเล็กๆ
+      ctx.strokeStyle = "rgba(190, 24, 93, 0.72)";
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.ellipse(ex, ey + h * 0.075, w * 0.12, h * 0.055, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(ex, ey + 2, w * 0.1, 0.2, Math.PI - 0.2);
       ctx.stroke();
       ctx.restore();
     };
-    drawBruise(w * 0.35, h * 0.5);
+    drawBruise(w * 0.35, h * 0.49);
     if (showBothSwollen) {
-      drawBruise(w * 0.65, h * 0.5);
+      drawBruise(w * 0.65, h * 0.49);
     }
   }
 
-  // 2. ตาเข / ตาเหล่หมุนติ้ว (Goofy Cross-Eyes)
+  // 2. ตาเข / ตาหมุนมึนงง (ขนาดกะทัดรัดโปร่งแสง แสดงจังหวะโดนอัดหรือเลือดวิกฤต โดยยังเห็นหน้าคนจริงชัด)
   if (showCrossEyes) {
     const drawGoofyEye = (ex, ey, isLeft) => {
       ctx.save();
-      // ตาขาวกลมโตโปนออกมา
+      ctx.globalAlpha = isFreshHit ? 0.82 : 0.68;
       ctx.fillStyle = "#ffffff";
       ctx.strokeStyle = "#0f172a";
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.arc(ex, ey, w * 0.105, 0, Math.PI * 2);
+      ctx.arc(ex, ey, w * 0.072, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // ตาดำเหล่เข้าหาดั้งจมูก (ตาเข!) หรือหมุนควงสว่านตอนโดนยิงใหม่ๆ
-      let px = ex + (isLeft ? w * 0.048 : -w * 0.048);
-      let py = ey + (isLeft ? -h * 0.015 : h * 0.02);
+      let px = ex + (isLeft ? w * 0.034 : -w * 0.034);
+      let py = ey;
       if (isFreshHit) {
         const spin = time * (isLeft ? 18 : -16);
-        px = ex + Math.cos(spin) * (w * 0.045);
-        py = ey + Math.sin(spin) * (h * 0.045);
+        px = ex + Math.cos(spin) * (w * 0.032);
+        py = ey + Math.sin(spin) * (h * 0.032);
       }
       ctx.fillStyle = "#0f172a";
       ctx.beginPath();
-      ctx.arc(px, py, w * 0.042, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = "#ffffff";
-      ctx.beginPath();
-      ctx.arc(px - 1.5, py - 1.5, w * 0.015, 0, Math.PI * 2);
+      ctx.arc(px, py, w * 0.03, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     };
 
-    drawGoofyEye(w * 0.36, h * 0.49, true);
-    drawGoofyEye(w * 0.64, h * 0.49, false);
+    drawGoofyEye(w * 0.37, h * 0.46, true);
+    drawGoofyEye(w * 0.63, h * 0.46, false);
   }
 
-  // 3. แก้มบวมป่อง + พลาสเตอร์แปะแผล
+  // 3. แก้มแดง + พลาสเตอร์แปะแผลเล็กๆ มุมแก้มล่าง
   if (showSwollenEye) {
     ctx.save();
-    // แก้มบวมแดง
-    ctx.fillStyle = "rgba(244, 63, 94, 0.52)";
+    ctx.fillStyle = "rgba(244, 63, 94, 0.32)";
     ctx.beginPath();
-    ctx.arc(w * 0.72, h * 0.68, w * 0.095, 0, Math.PI * 2);
+    ctx.arc(w * 0.74, h * 0.68, w * 0.08, 0, Math.PI * 2);
     ctx.fill();
 
-    // พลาสเตอร์ไขว้ที่แก้มซ้าย
-    ctx.translate(w * 0.26, h * 0.69);
-    ctx.rotate(-0.3);
+    ctx.translate(w * 0.24, h * 0.74);
+    ctx.rotate(-0.28);
     ctx.fillStyle = "#fef3c7";
     ctx.strokeStyle = "#92400e";
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.roundRect(-9, -3.5, 18, 7, 2.5);
+    ctx.roundRect(-8, -3, 16, 6, 2);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
   }
 
-  // 4. หัวโน / หัวปูดเต้นตุบๆ บนหัว (Throbbing Cartoon Goose-Egg Head Bump!)
+  // 4. หัวโน / หัวปูดเต้นตุบๆ มุมบนศีรษะ (ไม่บังใบหน้า!)
   if (showHeadBump) {
     const throb = 1 + Math.sin(time * 16) * 0.1;
     ctx.save();
-    ctx.translate(w * 0.63, h * 0.2);
-    ctx.rotate(0.22);
+    ctx.translate(w * 0.73, h * 0.17);
+    ctx.rotate(0.25);
     ctx.scale(throb, throb);
 
     // ก้อนโนชั้นแรก
@@ -492,8 +481,10 @@ export class GameRenderer {
     this.ctx = canvas.getContext("2d");
     this.width = WORLD_WIDTH;
     this.height = WORLD_HEIGHT;
+    this.viewHeight = WORLD_HEIGHT;
+    this.cameraTopY = 0;
     this.canvas.width = this.width;
-    this.canvas.height = this.height;
+    this.canvas.height = this.viewHeight;
 
     // ดวงดาวบนฟ้า
     this.stars = Array.from({ length: 55 }, (_, i) => ({
@@ -521,6 +512,38 @@ export class GameRenderer {
     }));
   }
 
+  /**
+   * ปรับความสูง Canvas ให้ตรงกับสัดส่วนจอจริงแบบเต็มความกว้าง 100% (ไม่มีขอบดำซ้าย-ขวา และภาพไม่บีบ!)
+   */
+  syncViewport(projectiles = []) {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width > 40 && rect.height > 40) {
+      const targetVH = Math.max(
+        320,
+        Math.min(680, Math.round(this.width * (rect.height / rect.width)))
+      );
+      if (this.canvas.height !== targetVH || this.canvas.width !== this.width) {
+        this.canvas.width = this.width;
+        this.canvas.height = targetVH;
+        this.viewHeight = targetVH;
+      }
+    }
+
+    // ยึดขอบล่างของโลก (WORLD_HEIGHT) เข้ากับขอบล่างจอ และเลื่อนกล้องตามกระสุนมุมสูงอย่างนุ่มนวล
+    const baseTopY = this.height - this.viewHeight;
+    let targetTopY = baseTopY;
+    if (projectiles && projectiles.length > 0) {
+      let minPy = Infinity;
+      for (const p of projectiles) {
+        if (p.y < minPy) minPy = p.y;
+      }
+      if (minPy - 55 < baseTopY) {
+        targetTopY = Math.max(-220, minPy - 55);
+      }
+    }
+    this.cameraTopY += (targetTopY - this.cameraTopY) * 0.16;
+  }
+
   render(state) {
     const ctx = this.ctx;
     const {
@@ -528,6 +551,7 @@ export class GameRenderer {
       weather,
       hazard,
       hazardY,
+      supplyDrops,
       units,
       activeUnitId,
       projectiles,
@@ -539,7 +563,17 @@ export class GameRenderer {
       shakeAmount
     } = state;
 
+    this.syncViewport(projectiles);
+
+    // 1. วาดพื้นหลังท้องฟ้าเต็มจอเสมอก่อนเลื่อนกล้อง
+    const sky = ctx.createLinearGradient(0, 0, 0, this.viewHeight);
+    sky.addColorStop(0, terrain.theme.skyTop);
+    sky.addColorStop(1, terrain.theme.skyBottom);
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, this.width, this.viewHeight);
+
     ctx.save();
+    ctx.translate(0, -this.cameraTopY);
     if (shakeAmount > 0.2) {
       ctx.translate(
         (Math.random() - 0.5) * shakeAmount,
@@ -547,8 +581,8 @@ export class GameRenderer {
       );
     }
 
-    // 1. ท้องฟ้า + ดวงจันทร์/สุริยุปราคา + ภูเขาเงาด้านหลัง
-    this.drawCosmicSky(ctx, terrain.theme, wind, time);
+    // 1.5 ดวงดาว + ดวงจันทร์/สุริยุปราคา + ภูเขาเงาด้านหลัง
+    this.drawCosmicSky(ctx, terrain.theme, wind, time, true);
 
     // 2. อนุภาคสภาพอากาศด้านหลัง (ฝน / หิมะ / ละอองไฟ)
     this.drawWeatherVFX(ctx, weather, wind, time, 0.55);
@@ -559,6 +593,13 @@ export class GameRenderer {
     // 4. เส้นเล็งสีเหลืองประ + จุดปลายทาง (เหมือนภาพต้นแบบเป๊ะ!)
     if (trajectoryPoints && trajectoryPoints.length > 1) {
       this.drawDashedTrajectory(ctx, trajectoryPoints);
+    }
+
+    // 4.5 กล่องไอเทมช่วยเหลือตกจากฟ้า (Supply Crate Drops พร้อมร่มชูชีพ!)
+    if (supplyDrops && supplyDrops.length > 0) {
+      for (const crate of supplyDrops) {
+        this.drawSupplyCrate(ctx, crate, time);
+      }
     }
 
     // 5. ตัวละครทั้งหมด
@@ -584,7 +625,7 @@ export class GameRenderer {
         headTransform: unit.headTransform,
         reaction: unit.reaction,
         drawCannon: true,
-        scale: unit.tier === "boss" ? 1.02 : 0.88,
+        scale: unit.tier === "boss" ? 1.28 : 1.15,
         time,
         statuses: unit.statuses,
         team: unit.team,
@@ -644,13 +685,14 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  drawCosmicSky(ctx, theme, wind, time) {
-    // ไล่เฉดท้องฟ้า
-    const sky = ctx.createLinearGradient(0, 0, 0, this.height);
-    sky.addColorStop(0, theme.skyTop);
-    sky.addColorStop(1, theme.skyBottom);
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, this.width, this.height);
+  drawCosmicSky(ctx, theme, wind, time, skipSkyFill = false) {
+    if (!skipSkyFill) {
+      const sky = ctx.createLinearGradient(0, 0, 0, this.height);
+      sky.addColorStop(0, theme.skyTop);
+      sky.addColorStop(1, theme.skyBottom);
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, this.width, this.height);
+    }
 
     // ดวงดาวระยิบระยับ
     for (const st of this.stars) {
@@ -864,6 +906,81 @@ export class GameRenderer {
   }
 
   /**
+   * วาดกล่องไอเทมช่วยเหลือ (Supply Drop) ขณะกางร่มชูชีพลอยลงมา และเมื่อวางบนพื้น
+   */
+  drawSupplyCrate(ctx, crate, time) {
+    ctx.save();
+    const sway = crate.landed ? 0 : Math.sin(time * 3.5 + crate.x * 0.05) * 0.14;
+    ctx.translate(crate.x, crate.y);
+    ctx.rotate(sway);
+
+    // ร่มชูชีพขณะกำลังลอยลงมา
+    if (!crate.landed) {
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.7)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-18, -42);
+      ctx.lineTo(-9, -24);
+      ctx.moveTo(18, -42);
+      ctx.lineTo(9, -24);
+      ctx.moveTo(0, -44);
+      ctx.lineTo(0, -24);
+      ctx.stroke();
+
+      ctx.fillStyle = crate.color || "#38bdf8";
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, -42, 20, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // แสงออร่ากระพริบรอบกล่องเมื่อตกลงพื้นแล้ว
+    if (crate.landed) {
+      const pulse = 0.45 + 0.3 * Math.sin(time * 6);
+      ctx.strokeStyle = crate.color || "#fde047";
+      ctx.globalAlpha = pulse;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(0, -13, 22 + Math.sin(time * 6) * 2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // ตัวกล่องไอเทม
+    ctx.fillStyle = "#1e293b";
+    ctx.strokeStyle = crate.color || "#fde047";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(-14, -26, 28, 26, 5);
+    ctx.fill();
+    ctx.stroke();
+
+    // แถบคาดกล่อง
+    ctx.fillStyle = "rgba(255,255,255,0.12)";
+    ctx.fillRect(-12, -16, 24, 6);
+
+    // ไอคอนข้างกล่อง
+    ctx.font = '15px "Segoe UI Emoji", system-ui, sans-serif';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(crate.icon || "🎁", 0, -13);
+
+    // ป้ายบอกชื่อของดรอปเล็กๆ ด้านบน
+    const bob = Math.sin(time * 5) * 2.5;
+    ctx.font = '800 10px "Segoe UI", system-ui, sans-serif';
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "#090d1a";
+    ctx.strokeText(crate.label || "ITEM", 0, -33 + bob);
+    ctx.fillStyle = "#fef08a";
+    ctx.fillText(crate.label || "ITEM", 0, -33 + bob);
+
+    ctx.restore();
+  }
+
+  /**
    * เส้นเล็งสีเหลืองประ + จุดกลมปลายเส้น (ตรงตามภาพต้นแบบ)
    */
   drawDashedTrajectory(ctx, points) {
@@ -894,9 +1011,9 @@ export class GameRenderer {
    * ป้ายชื่อ + หลอดเลือดขนาดกะทัดรัดเหนือหัวตัวละคร + ลูกศรสามเหลี่ยมสีเหลืองชี้ตัวที่ถึงเทิร์น
    */
   drawCleanUnitTag(ctx, unit, isActive, time) {
-    const topY = unit.y - 68;
-    const barW = 46;
-    const barH = 5;
+    const topY = unit.y - (unit.tier === "boss" ? 92 : 82);
+    const barW = 54;
+    const barH = 5.5;
 
     ctx.save();
     // ลูกศรสามเหลี่ยมสีเหลืองสำหรับตัวที่กำลังเล่น

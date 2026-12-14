@@ -6,11 +6,7 @@
  */
 
 import {
-  auth,
   isFirebaseConfigured,
-  signInWithEmailAndPassword,
-  signOut,
-  onAuthStateChanged,
   dbWrite,
   uploadAssetFile
 } from "./firebase-config.js";
@@ -23,12 +19,14 @@ import {
 import { drawLayeredChibi } from "./renderer.js";
 import { loadActiveReactionHeads } from "./head-studio.js";
 
+const ADMIN_PASSCODE = "12345";
+const SESSION_UNLOCK_KEY = "chibi_gunbound_admin_unlocked";
+
 class DashboardApp {
   constructor() {
     this.tab = "players"; // 'players' | 'monsters'
     this.catalog = { players: {}, monsters: {} };
     this.selectedId = null;
-    this.localDemoUnlocked = false;
     this.sampleHeadUrl = loadActiveReactionHeads().urls.idle || createDefaultHeadDataUrl();
 
     this.previewCanvas = document.getElementById("dash-preview-canvas");
@@ -50,30 +48,11 @@ class DashboardApp {
   }
 
   initAuth() {
-    const notice = document.getElementById("auth-mode-notice");
-    const localWrap = document.getElementById("local-demo-wrap");
-
-    if (!isFirebaseConfigured || !auth) {
-      if (notice) {
-        notice.textContent =
-          "ยังไม่ได้ใส่ค่า firebaseConfig ใน js/firebase-config.js — คุณสามารถทดสอบแก้ไขข้อมูลแบบ Local Mode ได้ทันที";
-      }
-      localWrap?.classList.remove("hidden");
-      return;
+    if (sessionStorage.getItem(SESSION_UNLOCK_KEY) === "1") {
+      this.unlockDashboard(
+        isFirebaseConfigured ? "🟢 Admin Mode (เชื่อมต่อ Firebase Online)" : "🟡 Admin Mode (Local)"
+      );
     }
-
-    if (notice) {
-      notice.textContent = "เชื่อมต่อ Firebase Authentication พร้อมใช้งาน กรุณาล็อกอินด้วยบัญชีแอดมิน";
-    }
-
-    onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        this.unlockDashboard(`Firebase Admin: ${user.email}`);
-      } else if (!this.localDemoUnlocked) {
-        document.getElementById("auth-gate")?.classList.remove("hidden");
-        document.getElementById("dashboard-app")?.classList.add("hidden");
-      }
-    });
   }
 
   async unlockDashboard(userLabel) {
@@ -88,33 +67,25 @@ class DashboardApp {
   }
 
   bindEvents() {
-    // Firebase Email/Password Login
-    document.getElementById("login-form")?.addEventListener("submit", async (e) => {
+    // Password-Only Login (12345)
+    document.getElementById("login-form")?.addEventListener("submit", (e) => {
       e.preventDefault();
-      if (!isFirebaseConfigured || !auth) {
-        this.showToast("กรุณาใส่ firebaseConfig ก่อน หรือกดปุ่มทดสอบโหมด Local ด้านล่าง");
-        return;
+      const pass = (document.getElementById("login-password")?.value || "").trim();
+      if (pass === ADMIN_PASSCODE) {
+        sessionStorage.setItem(SESSION_UNLOCK_KEY, "1");
+        document.getElementById("login-password").value = "";
+        this.unlockDashboard(
+          isFirebaseConfigured ? "🟢 Admin Mode (เชื่อมต่อ Firebase Online)" : "🟡 Admin Mode (Local)"
+        );
+        this.showToast("เข้าสู่ระบบแอดมินสำเร็จ!");
+      } else {
+        this.showToast("❌ รหัสผ่านไม่ถูกต้อง!");
       }
-      const email = document.getElementById("login-email").value.trim();
-      const pass = document.getElementById("login-password").value;
-      try {
-        await signInWithEmailAndPassword(auth, email, pass);
-        this.showToast("เข้าสู่ระบบสำเร็จ!");
-      } catch (err) {
-        this.showToast("ล็อกอินไม่สำเร็จ: " + err.message);
-      }
-    });
-
-    // Local Demo Mode (เมื่อยังไม่ตั้งค่า Firebase)
-    document.getElementById("btn-enter-local-demo")?.addEventListener("click", () => {
-      this.localDemoUnlocked = true;
-      this.unlockDashboard("Local Demo Mode (บันทึกใน localStorage)");
     });
 
     // Logout
-    document.getElementById("btn-logout")?.addEventListener("click", async () => {
-      this.localDemoUnlocked = false;
-      if (auth) await signOut(auth).catch(() => {});
+    document.getElementById("btn-logout")?.addEventListener("click", () => {
+      sessionStorage.removeItem(SESSION_UNLOCK_KEY);
       document.getElementById("auth-gate")?.classList.remove("hidden");
       document.getElementById("dashboard-app")?.classList.add("hidden");
     });
