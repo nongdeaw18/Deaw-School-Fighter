@@ -1,21 +1,18 @@
 /**
  * Destructible Terrain & Artillery Ballistics Physics Engine
- * - Deterministic terrain generation (by seed) for 100% synced Multiplayer maps
- * - Pixel-accurate destructible terrain via offscreen canvas (destination-out craters)
- * - Wind force, gravity, slope climbing, pitfall detection, and trajectory prediction
+ * - Neon-rimmed cosmic/tactical terrain matching reference visual style
+ * - Instant live theme switching (replays craters seamlessly!)
+ * - Weather-aware gravity & wind ballistics + Trajectory Preview
  */
 
 import { MAP_THEMES } from "./game-data.js";
 
-export const WORLD_WIDTH = 1200;
-export const WORLD_HEIGHT = 640;
-export const GRAVITY = 520; // px / s^2
-export const WIND_ACCEL_SCALE = 15; // wind (-15..+15) => horizontal accel
-export const MAX_LAUNCH_SPEED = 940;
+export const WORLD_WIDTH = 1280;
+export const WORLD_HEIGHT = 720;
+export const GRAVITY = 520; // base px / s^2
+export const WIND_ACCEL_SCALE = 15;
+export const MAX_LAUNCH_SPEED = 960;
 
-/**
- * Seeded PRNG (Mulberry32) เพื่อให้ทุกเครื่องใน Multiplayer สร้างภูมิประเทศเหมือนกันเป๊ะ
- */
 export function createSeededRandom(seed) {
   let a = (seed >>> 0) || 1337;
   return function () {
@@ -32,7 +29,8 @@ export class TerrainMap {
     this.width = WORLD_WIDTH;
     this.height = WORLD_HEIGHT;
     this.seed = seed;
-    this.theme = MAP_THEMES[themeIndex % MAP_THEMES.length];
+    this.themeIndex = themeIndex % MAP_THEMES.length;
+    this.theme = MAP_THEMES[this.themeIndex];
 
     this.canvas = document.createElement("canvas");
     this.canvas.width = this.width;
@@ -44,50 +42,57 @@ export class TerrainMap {
     this.generate();
   }
 
+  /**
+   * เปลี่ยนฉากพื้นหลัง/ธีมสีของภูเขาได้ทันทีแม้กำลังเล่นอยู่ โดยคงหลุมระเบิดเดิมไว้ครบ!
+   */
+  setThemeById(themeId) {
+    const idx = MAP_THEMES.findIndex((t) => t.id === themeId);
+    if (idx === -1) return;
+    this.themeIndex = idx;
+    this.theme = MAP_THEMES[idx];
+    const savedCraters = [...this.craters];
+    this.generate();
+    for (const c of savedCraters) {
+      this.carveCrater(c.x, c.y, c.r, true);
+    }
+  }
+
   generate() {
     const ctx = this.ctx;
     const rng = createSeededRandom(this.seed);
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // สุ่มคลื่นภูเขาและเกาะลอยสไตล์ Gunbound
-    const f1 = 0.004 + rng() * 0.003;
-    const f2 = 0.009 + rng() * 0.005;
-    const f3 = 0.019 + rng() * 0.008;
-    const p1 = rng() * Math.PI * 2;
-    const p2 = rng() * Math.PI * 2;
-    const p3 = rng() * Math.PI * 2;
-    const baseH = 385 + rng() * 45;
-    const hasAbyss = rng() > 0.45; // มีร่องเหวหรือขอบเหวให้ยิงตกแมพได้
-
-    const heights = new Float32Array(this.width);
-    for (let x = 0; x < this.width; x++) {
-      let y =
-        baseH +
-        Math.sin(x * f1 + p1) * 70 +
-        Math.sin(x * f2 + p2) * 34 +
-        Math.cos(x * f3 + p3) * 16;
-
-      // ขอบซ้าย-ขวาลาดลงเป็นหน้าผาเพื่อให้ตกลงเหวได้ถ้าโดนระเบิดขอบฉาก
-      const edgeLeft = Math.min(1, x / 85);
-      const edgeRight = Math.min(1, (this.width - 1 - x) / 85);
-      const edgeMask = Math.min(edgeLeft, edgeRight);
-      if (edgeMask < 1) {
-        y += (1 - edgeMask) * 290;
+    // สร้างสันเขาแบบเหลี่ยมมนสลับยอดแหลมสไตล์เกม Artillery สมัยใหม่
+    const numAnchors = 11;
+    const anchors = [];
+    for (let i = 0; i <= numAnchors; i++) {
+      const t = i / numAnchors;
+      const ax = t * this.width;
+      // ตรงกลางเป็นยอดเขาสูง ซ้าย-ขวาเป็นแอ่งยืนยิงกันได้สมดุล
+      const centerPeak = Math.sin(t * Math.PI) * 115;
+      const wave = (rng() - 0.48) * 145;
+      let ay = 470 - centerPeak + wave;
+      // ล็อกพื้นที่ยืนฝั่งซ้ายและขวาไม่ให้สูงหรือต่ำเกินไป
+      if (i === 1 || i === 2 || i === numAnchors - 1 || i === numAnchors - 2) {
+        ay = 435 + (rng() - 0.5) * 65;
       }
-
-      // เหวกลางเล็กน้อยในบางฉาก
-      if (hasAbyss) {
-        const centerDist = Math.abs(x - this.width * 0.5);
-        if (centerDist < 62) {
-          y += (1 - centerDist / 62) * 260;
-        }
-      }
-
-      heights[x] = Math.max(220, Math.min(this.height + 40, y));
+      ay = Math.max(275, Math.min(555, ay));
+      anchors.push({ x: ax, y: ay });
     }
 
-    // วาดชั้นดินหลัก (Deep -> Mid)
-    const grad = ctx.createLinearGradient(0, 220, 0, this.height);
+    // Interpolate with slight smooth rounding near vertices
+    const heights = new Float32Array(this.width);
+    for (let x = 0; x < this.width; x++) {
+      const segFloat = (x / this.width) * numAnchors;
+      const idx = Math.min(numAnchors - 1, Math.floor(segFloat));
+      const localT = segFloat - idx;
+      // Smooth-ridge blend (75% linear sharp ridge + 25% cosine ease)
+      const smoothT = localT * 0.72 + ((1 - Math.cos(localT * Math.PI)) * 0.5) * 0.28;
+      heights[x] = anchors[idx].y * (1 - smoothT) + anchors[idx + 1].y * smoothT;
+    }
+
+    // 1. วาดเนื้อดินชั้นลึก (Dark Subterranean Fill)
+    const grad = ctx.createLinearGradient(0, 260, 0, this.height);
     grad.addColorStop(0, this.theme.midColor);
     grad.addColorStop(1, this.theme.deepColor);
 
@@ -101,41 +106,51 @@ export class TerrainMap {
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // วาดลวดลายหินใต้ดิน
+    // 2. วาดลวดลายหินวงรีโปร่งแสงด้านในเนื้อดิน (เหมือนภาพต้นแบบ)
     ctx.save();
     ctx.globalCompositeOperation = "source-atop";
-    for (let i = 0; i < 65; i++) {
+    for (let i = 0; i < 48; i++) {
       const rx = rng() * this.width;
-      const ry = 250 + rng() * (this.height - 250);
-      const rw = 16 + rng() * 44;
-      const rh = 8 + rng() * 20;
-      ctx.fillStyle = i % 2 === 0 ? "rgba(0,0,0,0.16)" : "rgba(255,255,255,0.08)";
+      const ry = 290 + rng() * (this.height - 280);
+      const rw = 26 + rng() * 68;
+      const rh = 12 + rng() * 32;
+      ctx.fillStyle = i % 2 === 0 ? this.theme.rockLight : this.theme.rockDark;
       ctx.beginPath();
       ctx.ellipse(rx, ry, rw, rh, rng() * Math.PI, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // วาดชั้นผิวบน (หญ้า / หิมะ / ทราย / ลาวา)
+    // แถบแสงเรืองรองใต้ขอบผิว (Sub-rim inner glow)
     ctx.beginPath();
     for (let x = 0; x < this.width; x++) {
       if (x === 0) ctx.moveTo(x, heights[x]);
       else ctx.lineTo(x, heights[x]);
     }
-    for (let x = this.width - 1; x >= 0; x--) {
-      ctx.lineTo(x, heights[x] + 18);
-    }
-    ctx.closePath();
-    ctx.fillStyle = this.theme.topColor;
-    ctx.fill();
+    ctx.strokeStyle = this.theme.rimGlow;
+    ctx.lineWidth = 14;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.stroke();
+    ctx.restore();
 
-    // เส้นไฮไลต์ขอบผิวบน
+    // 3. วาดเส้นขอบนีออนเรืองแสงด้านบนสันเขา (Neon Rim Contour)
+    ctx.save();
     ctx.beginPath();
     for (let x = 0; x < this.width; x++) {
-      if (x === 0) ctx.moveTo(x, heights[x] + 1.5);
-      else ctx.lineTo(x, heights[x] + 1.5);
+      if (x === 0) ctx.moveTo(x, heights[x] + 2);
+      else ctx.lineTo(x, heights[x] + 2);
     }
-    ctx.strokeStyle = "rgba(255,255,255,0.38)";
-    ctx.lineWidth = 3;
+    ctx.shadowColor = this.theme.rimColor;
+    ctx.shadowBlur = 12;
+    ctx.strokeStyle = this.theme.rimColor;
+    ctx.lineWidth = 5.5;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+
+    // เส้นแกนสว่างด้านในขอบ
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+    ctx.lineWidth = 1.6;
     ctx.stroke();
     ctx.restore();
 
@@ -149,7 +164,7 @@ export class TerrainMap {
   }
 
   /**
-   * ระเบิดพื้นดินให้แหว่งเป็นหลุม (Destructible Terrain)
+   * ระเบิดพื้นดินเป็นหลุม พร้อมวาดขอบนีออนเรืองแสงรอบปากหลุมระเบิด!
    */
   carveCrater(x, y, radius, record = true) {
     const cx = Math.round(x);
@@ -157,16 +172,22 @@ export class TerrainMap {
     const r = Math.max(12, Math.round(radius));
     const ctx = this.ctx;
 
-    // 1. วาดรอยไหม้ขอบหลุมเฉพาะบริเวณที่มีเนื้อดิน
+    // 1. วาดขอบเรืองแสงตามสีธีมเฉพาะบนเนื้อดินที่มีอยู่ (source-atop)
     ctx.save();
     ctx.globalCompositeOperation = "source-atop";
     ctx.beginPath();
-    ctx.arc(cx, cy, r + 6, 0, Math.PI * 2);
-    ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
+    ctx.arc(cx, cy, r + 5, 0, Math.PI * 2);
+    ctx.fillStyle = this.theme.rimColor;
     ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 11, 0, Math.PI * 2);
+    ctx.strokeStyle = this.theme.rimGlow;
+    ctx.lineWidth = 6;
+    ctx.stroke();
     ctx.restore();
 
-    // 2. เจาะรูโปร่งใสด้วย destination-out
+    // 2. เจาะหลุมโปร่งใส (destination-out)
     ctx.save();
     ctx.globalCompositeOperation = "destination-out";
     ctx.beginPath();
@@ -180,9 +201,6 @@ export class TerrainMap {
     this.refreshAlphaBuffer();
   }
 
-  /**
-   * รีเพลย์หลุมระเบิดที่ซิงก์มาจาก Firebase
-   */
   syncCraters(remoteCraters = []) {
     if (!Array.isArray(remoteCraters)) return;
     if (remoteCraters.length < this.craters.length) {
@@ -200,77 +218,59 @@ export class TerrainMap {
     const ix = Math.round(x);
     const iy = Math.round(y);
     if (ix < 0 || ix >= this.width || iy < 0 || iy >= this.height) return false;
-    return this.alphaBuffer[(iy * this.width + ix) * 4 + 3] > 35;
+    return this.alphaBuffer[(iy * this.width + ix) * 4 + 3] > 40;
   }
 
-  /**
-   * หาจุดพื้นผิวสำหรับวางตัวละคร (เริ่มต้นจาก startY)
-   */
-  findSurfaceY(x, startY = 40) {
-    const ix = Math.max(10, Math.min(this.width - 10, Math.round(x)));
+  findSurfaceY(x, startY = 30) {
+    const ix = Math.max(12, Math.min(this.width - 12, Math.round(x)));
     for (let y = Math.max(0, Math.round(startY)); y < this.height; y++) {
       if (this.isSolid(ix, y)) {
         return y;
       }
     }
-    return this.height + 60; // ไม่มีพื้น -> ตกเหว
+    return this.height + 60;
   }
 
-  /**
-   * คำนวณมุมเอียงของพื้นเพื่อหมุนตัวรถจิบิตามเนิน
-   */
   getSlopeAngle(x, y) {
-    const leftY = this.findLocalSurface(x - 12, y);
-    const rightY = this.findLocalSurface(x + 12, y);
+    const leftY = this.findLocalSurface(x - 14, y);
+    const rightY = this.findLocalSurface(x + 14, y);
     if (leftY === null || rightY === null) return 0;
-    return Math.max(-0.55, Math.min(0.55, Math.atan2(rightY - leftY, 24)));
+    return Math.max(-0.5, Math.min(0.5, Math.atan2(rightY - leftY, 28)));
   }
 
   findLocalSurface(x, refY) {
     const ix = Math.max(0, Math.min(this.width - 1, Math.round(x)));
-    const minY = Math.max(0, Math.round(refY - 26));
-    const maxY = Math.min(this.height - 1, Math.round(refY + 26));
+    const minY = Math.max(0, Math.round(refY - 28));
+    const maxY = Math.min(this.height - 1, Math.round(refY + 28));
     for (let y = minY; y <= maxY; y++) {
       if (this.isSolid(ix, y)) return y;
     }
     return null;
   }
 
-  /**
-   * เดินซ้าย/ขวาตามความชันของภูเขา (ปีนเนินได้สูงสุด maxClimb px)
-   */
-  tryMoveHorizontal(x, y, dx, maxClimb = 14) {
-    const nextX = Math.max(24, Math.min(this.width - 24, x + dx));
-    // ถ้าตำแหน่งข้างหน้าเป็นอากาศ -> เดินไปได้แล้วให้แรงโน้มถ่วงจัดการ
+  tryMoveHorizontal(x, y, dx, maxClimb = 16) {
+    const nextX = Math.max(28, Math.min(this.width - 28, x + dx));
     if (!this.isSolid(nextX, y - 2)) {
       return { x: nextX, y, moved: true };
     }
-    // พยายามปีนเนินทีละพิกเซล
     for (let step = 1; step <= maxClimb; step++) {
       if (!this.isSolid(nextX, y - step)) {
         return { x: nextX, y: y - step, moved: true };
       }
     }
-    // ชนกำแพงชันเกินไป
     return { x, y, moved: false };
   }
 }
 
-/**
- * คำนวณความเร็วเริ่มต้นจากองศา (0..90), ทิศหันหน้า (1 | -1), และแรงยิง (0..1)
- */
 export function computeLaunchVelocity(angleDeg, facing, powerRatio) {
   const rad = (angleDeg * Math.PI) / 180;
-  const speed = 175 + Math.max(0.05, Math.min(1, powerRatio)) * (MAX_LAUNCH_SPEED - 175);
+  const speed = 180 + Math.max(0.05, Math.min(1, powerRatio)) * (MAX_LAUNCH_SPEED - 180);
   return {
     vx: Math.cos(rad) * speed * facing,
     vy: -Math.sin(rad) * speed
   };
 }
 
-/**
- * จำลองเส้นวิถีโค้ง (Trajectory Preview) ให้ผู้เล่นเล็งง่ายขึ้น
- */
 export function simulateTrajectory({
   startX,
   startY,
@@ -278,8 +278,10 @@ export function simulateTrajectory({
   facing,
   powerRatio,
   wind,
-  steps = 26,
-  dt = 0.045
+  gravity = GRAVITY,
+  windScale = WIND_ACCEL_SCALE,
+  steps = 18,
+  dt = 0.042
 }) {
   const { vx: initVx, vy: initVy } = computeLaunchVelocity(angleDeg, facing, powerRatio);
   const points = [];
@@ -287,11 +289,11 @@ export function simulateTrajectory({
   let y = startY;
   let vx = initVx;
   let vy = initVy;
-  const windAccel = wind * WIND_ACCEL_SCALE;
+  const windAccel = wind * windScale;
 
   for (let i = 0; i < steps; i++) {
     vx += windAccel * dt;
-    vy += GRAVITY * dt;
+    vy += gravity * dt;
     x += vx * dt;
     y += vy * dt;
     points.push({ x, y });
@@ -300,15 +302,14 @@ export function simulateTrajectory({
   return points;
 }
 
-/**
- * แก้สมการวิถีโค้งสำหรับ AI บอส/มอนสเตอร์ เพื่อเล็งยิงใส่ผู้เล่นอย่างสมจริง
- */
 export function solveAIShot({
   shooterX,
   shooterY,
   targetX,
   targetY,
   wind,
+  gravity = GRAVITY,
+  windScale = WIND_ACCEL_SCALE,
   inaccuracy = 0.14
 }) {
   const facing = targetX >= shooterX ? 1 : -1;
@@ -321,16 +322,16 @@ export function solveAIShot({
     for (let p = 0.22; p <= 0.98; p += 0.04) {
       const { vx: ivx, vy: ivy } = computeLaunchVelocity(ang, facing, p);
       let x = shooterX;
-      let y = shooterY - 34;
+      let y = shooterY - 30;
       let vx = ivx;
       let vy = ivy;
       const dt = 0.04;
       for (let t = 0; t < 85; t++) {
-        vx += wind * WIND_ACCEL_SCALE * dt;
-        vy += GRAVITY * dt;
+        vx += wind * windScale * dt;
+        vy += gravity * dt;
         x += vx * dt;
         y += vy * dt;
-        const d = Math.hypot(x - targetX, y - (targetY - 24));
+        const d = Math.hypot(x - targetX, y - (targetY - 22));
         if (d < bestDist) {
           bestDist = d;
           bestAngle = ang;
@@ -341,7 +342,6 @@ export function solveAIShot({
     }
   }
 
-  // เพิ่มความคลาดเคลื่อนตามระดับด่าน (ด่านหลังจะยิงแม่นขึ้น)
   const jitterAngle = (Math.random() - 0.5) * 14 * inaccuracy;
   const jitterPower = (Math.random() - 0.5) * 0.22 * inaccuracy;
 
