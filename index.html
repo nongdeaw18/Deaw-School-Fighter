@@ -10,7 +10,7 @@
   <div id="toast-banner" class="toast-banner hidden"></div>
 
   <!-- ===================================================================== -->
-  <!-- LOBBY SCREEN -->
+  <!-- CLEAN START LOBBY (ไม่มีรายการเลือกด่านรกหน้าแรก — ลุยต่อเนื่องได้เลย!) -->
   <!-- ===================================================================== -->
   <div id="lobby-screen" class="lobby-screen">
     <header class="top-bar">
@@ -18,11 +18,11 @@
         <span class="brand-icon">🎯</span>
         <div>
           <h1>CHIBI GUNBOUND</h1>
-          <small>Artillery Battle • ร่างจิบิ + หัวคนจริง</small>
+          <small>Artillery Tactical Battle • ร่างจิบิ + หัวคนจริง</small>
         </div>
       </div>
       <div class="top-bar-actions">
-        <span id="firebase-status-badge" class="badge badge-local">Loading...</span>
+        <span id="firebase-status-badge" class="badge badge-online">🟢 Firebase Online</span>
         <a href="dashboard.html" class="btn btn-outline btn-sm">⚙️ Admin Dashboard</a>
       </div>
     </header>
@@ -41,8 +41,8 @@
         </div>
 
         <div class="preview-stage">
-          <canvas id="lobby-preview-canvas" width="240" height="200"></canvas>
-          <div id="pilot-class-name" class="class-title">Armor Chibi Mk.I</div>
+          <canvas id="lobby-preview-canvas" width="260" height="190"></canvas>
+          <div id="pilot-class-name" class="class-title">Volt Mage Chibi</div>
           <div id="pilot-mobile-stats" class="stats-chips"></div>
         </div>
 
@@ -59,34 +59,45 @@
         <div id="mobile-selector-list" class="mobile-selector-list"></div>
       </section>
 
-      <!-- Right: Mode Tabs (Single Player 40 Stages / Multiplayer 1v1-2v2 / Leaderboard) -->
+      <!-- Right: Environment/Weather Customizer + Play Modes -->
       <section class="card modes-card">
         <nav class="tab-bar">
-          <button type="button" class="tab-btn active" data-lobby-tab="single">⚔️ ลุยด่าน 40 บอส</button>
+          <button type="button" class="tab-btn active" data-lobby-tab="play">🚀 เข้าสู่สนามรบ</button>
           <button type="button" class="tab-btn" data-lobby-tab="multi">🌐 Multiplayer 1v1 / 2v2</button>
-          <button type="button" class="tab-btn" data-lobby-tab="leaderboard">🏆 อันดับ</button>
+          <button type="button" class="tab-btn" data-lobby-tab="leaderboard">🏆 ตารางอันดับ</button>
         </nav>
 
-        <!-- Single Player Panel -->
-        <div id="panel-single" class="lobby-tab-panel">
-          <div class="panel-intro">
-            <strong>โหมดลุยด่าน (Single Player):</strong> ปะทะ 20 มินิบอส (ด่านคี่) &amp; 20 บอสใหญ่ (ด่านคู่) เก็บ EXP อัปคลาสยาน!
+        <!-- Clean Play & Environment Panel (No Stage Picker Clutter!) -->
+        <div id="panel-play" class="lobby-tab-panel">
+          <!-- Hero Launch Card -->
+          <div class="campaign-launch-banner">
+            <div class="campaign-info">
+              <span class="campaign-pill" id="campaign-progress-badge">CAMPAIGN • ด่านถัดไป #1</span>
+              <h2 id="campaign-boss-title">พร้อมปะทะบอสและมอนสเตอร์ประจำด่าน!</h2>
+              <p class="muted-msg">ชนะเพื่อปลดล็อกบอสถัดไปอัตโนมัติ เก็บ EXP เลื่อนคลาสยานขั้นสูงโดยคงหัวคนจริงไว้</p>
+            </div>
+            <div class="campaign-launch-btns">
+              <button id="btn-start-campaign" type="button" class="btn btn-fire-lg">
+                ⚔️ เริ่มเกมลุยด่านทันที
+              </button>
+              <button id="btn-hotseat-1v1" type="button" class="btn btn-outline">
+                🎮 ดวล 1v1 บนจอเดียว (Hotseat)
+              </button>
+            </div>
           </div>
-          <div id="stage-grid" class="stage-grid"></div>
+
+          <!-- Background & Weather Selector -->
+          <div class="env-selector-section">
+            <div class="sub-heading">🌌 เลือกฉากพื้นหลัง (Background Theme)</div>
+            <div id="lobby-theme-grid" class="env-chip-grid"></div>
+
+            <div class="sub-heading">🌦️ เลือกสภาพภูมิอากาศ (Weather &amp; Physics)</div>
+            <div id="lobby-weather-grid" class="env-chip-grid"></div>
+          </div>
         </div>
 
         <!-- Multiplayer Panel -->
         <div id="panel-multi" class="lobby-tab-panel hidden">
-          <div class="mp-quick-box">
-            <div>
-              <strong>🎮 เล่นดวล 1v1 บนเครื่องเดียวทันที (Hotseat)</strong>
-              <p class="muted-msg">สลับเทิร์นยิง 2 คนบนจอเดียว เหมาะสำหรับทดสอบระบบทันทีโดยไม่ต้องรอ Firebase</p>
-            </div>
-            <button id="btn-hotseat-1v1" type="button" class="btn btn-primary">เริ่มดวล 1v1 ทันที</button>
-          </div>
-
-          <hr class="divider" />
-
           <div class="mp-online-controls">
             <div class="mp-row">
               <select id="mp-mode-select" class="input-field">
@@ -112,7 +123,7 @@
 
           <div class="sub-heading">ห้องออนไลน์ที่กำลังเปิดอยู่ (Firebase Realtime Database)</div>
           <div id="online-rooms-list" class="online-rooms-list">
-            <div class="muted-msg">ใส่ <code>firebaseConfig</code> ใน <code>js/firebase-config.js</code> เพื่อดูห้องออนไลน์แบบ Real-time</div>
+            <div class="muted-msg">ยังไม่มีห้องออนไลน์ กด "สร้างห้องออนไลน์" เพื่อเปิดห้องใหม่ได้เลย!</div>
           </div>
         </div>
 
@@ -126,78 +137,184 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- BATTLE SCREEN (Mobile-First Touch-Action: None) -->
+  <!-- BATTLE SCREEN — TACTICAL FULL-BLEED HUD (ตรงตามภาพต้นแบบ) -->
   <!-- ===================================================================== -->
   <div id="battle-screen" class="battle-screen hidden">
-    <!-- Top Tactical HUD -->
-    <div class="battle-hud-top">
-      <button id="btn-exit-battle" type="button" class="hud-exit-btn">✕ ออก</button>
-      <div class="hud-center-info">
-        <div id="hud-stage-label" class="hud-stage-label">STAGE 1</div>
-        <div id="hud-turn-text" class="hud-turn-text">เทิร์นของคุณ</div>
-      </div>
-      <div class="hud-wind-box">
-        <span class="wind-caption">WIND</span>
-        <span id="hud-wind-arrow" class="wind-arrow">➜</span>
-        <strong id="hud-wind-text">0</strong>
-      </div>
-      <div id="hud-timer-text" class="hud-timer-pill">25s</div>
-    </div>
+    <!-- Full-screen Canvas World -->
+    <canvas id="game-canvas"></canvas>
 
-    <!-- Main Artillery Canvas -->
-    <div class="canvas-stage">
-      <canvas id="game-canvas"></canvas>
-    </div>
-
-    <!-- Bottom Mobile-First Controls Deck -->
-    <div class="battle-controls-deck">
-      <!-- Power & Fuel Bars Strip -->
-      <div class="gauges-strip">
-        <div class="gauge-block fuel-block">
-          <span>⛽ FUEL</span>
-          <div class="gauge-track"><div id="hud-fuel-fill" class="gauge-fill fuel-fill"></div></div>
+    <!-- TOP FLOATING HUD -->
+    <div class="hud-top-overlay">
+      <!-- Top-Left: TEAM ALPHA Card -->
+      <div class="team-hud-card team-alpha-card">
+        <div class="team-avatar-box alpha-border">
+          <img id="hud-alpha-avatar" src="" alt="Team Alpha" />
         </div>
-        <div class="gauge-block power-block">
-          <span>🔥 POWER</span>
-          <div class="gauge-track power-track">
-            <div id="hud-power-fill" class="gauge-fill power-fill"></div>
+        <div class="team-card-body">
+          <div class="team-card-row">
+            <span class="team-name-label alpha-text">TEAM ALPHA</span>
+            <strong id="hud-alpha-hp-text" class="team-hp-numbers">1000 / 1000</strong>
+          </div>
+          <div class="team-hp-bar">
+            <div id="hud-alpha-hp-fill" class="team-hp-fill alpha-fill"></div>
+          </div>
+          <div id="hud-alpha-roster" class="team-roster-line">• Commander (1000)</div>
+        </div>
+      </div>
+
+      <!-- Top-Center: Turn + Wind + Timer + Environment/Weather Pill -->
+      <div class="center-turn-card">
+        <div id="hud-turn-title" class="turn-headline">เทิร์น #1: Commander (ALPHA)</div>
+        <div class="wind-timer-row">
+          <span class="wind-label">WIND</span>
+          <span id="hud-wind-arrow" class="wind-dir-icon">➜</span>
+          <strong id="hud-wind-text" class="wind-val">4</strong>
+          <span class="sep-dot"></span>
+          <span class="timer-icon">⏱</span>
+          <strong id="hud-timer-text" class="timer-val">20</strong>
+        </div>
+        <button id="btn-env-pill" type="button" class="env-banner-pill" title="คลิกเพื่อเปลี่ยนฉากพื้นหลังและสภาพภูมิอากาศ">
+          🌙 ซากวิหารจันทรุปราคาสีเลือด • แรงโน้มถ่วงหนัก +25%
+        </button>
+      </div>
+
+      <!-- Top-Right: TEAM BETA Card + Quick Icon Buttons -->
+      <div class="top-right-group">
+        <div class="team-hud-card team-beta-card">
+          <div class="team-card-body text-right">
+            <div class="team-card-row">
+              <strong id="hud-beta-hp-text" class="team-hp-numbers">1000 / 1000</strong>
+              <span class="team-name-label beta-text">TEAM BETA</span>
+            </div>
+            <div class="team-hp-bar">
+              <div id="hud-beta-hp-fill" class="team-hp-fill beta-fill"></div>
+            </div>
+            <div id="hud-beta-roster" class="team-roster-line">• CyberBot (1000)</div>
+          </div>
+          <div class="team-avatar-box beta-border">
+            <img id="hud-beta-avatar" src="" alt="Team Beta" />
+          </div>
+        </div>
+
+        <div class="quick-icon-bar">
+          <button id="btn-toggle-sound" type="button" class="icon-sq-btn" title="เปิด/ปิดเสียง">🔊</button>
+          <button id="btn-open-env-modal" type="button" class="icon-sq-btn" title="เปลี่ยนพื้นหลัง & สภาพอากาศ">⚙️</button>
+          <button id="btn-exit-battle" type="button" class="icon-sq-btn" title="ออกจากสนามรบ">✕</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM FLOATING HUD -->
+    <div class="hud-bottom-overlay">
+      <!-- Bottom-Left: Fuel + Angle + Virtual Radar Joystick -->
+      <div class="left-joy-card">
+        <div class="joy-stats-col">
+          <div class="fuel-row">
+            <span class="fuel-ico">⛽</span>
+            <div class="fuel-track">
+              <div id="hud-fuel-fill" class="fuel-fill"></div>
+            </div>
+          </div>
+          <div class="angle-box">
+            <span>มุมเล็ง</span>
+            <strong id="hud-angle-val">45°</strong>
+          </div>
+          <button id="btn-use-cleanse" type="button" class="joy-cleanse-pill hidden">
+            ✨ ล้างสถานะ
+          </button>
+          <div id="joy-mode-badge" class="joy-mode-pill">🕹️ เดิน+เล็ง</div>
+        </div>
+
+        <!-- Circular Analog Radar Joystick -->
+        <div id="virtual-joystick" class="radar-joystick">
+          <div class="radar-ring r1"></div>
+          <div class="radar-ring r2"></div>
+          <div class="radar-cross-h"></div>
+          <div class="radar-cross-v"></div>
+          <div id="joystick-knob" class="joystick-knob">🎯</div>
+        </div>
+      </div>
+
+      <!-- Bottom-Center: POWER Charge Bar + Keyboard Hint -->
+      <div class="center-power-wrap">
+        <div class="power-card">
+          <div class="power-header">
+            <span class="power-label">⚡ POWER</span>
+            <strong id="hud-power-pct" class="power-pct">0%</strong>
+          </div>
+          <div class="power-track">
+            <div id="hud-power-fill" class="power-fill"></div>
             <div id="hud-power-last" class="power-last-marker" title="แรงยิงรอบก่อน"></div>
           </div>
         </div>
+        <div class="keyboard-hint">
+          คีย์บอร์ด: A/D เดิน • W/S ปรับมุม • กด Space ค้างเพื่อชาร์จยิง • 1-6 เลือกอาวุธ
+        </div>
       </div>
 
-      <div class="controls-row">
-        <!-- Left Cluster: Walk Left/Right + Aim Angle Up/Down -->
-        <div class="control-cluster left-cluster">
-          <div class="pad-group">
-            <button id="btn-move-left" type="button" class="touch-btn">◀ เดิน</button>
-            <button id="btn-move-right" type="button" class="touch-btn">เดิน ▶</button>
-          </div>
-          <div class="pad-group angle-group">
-            <button id="btn-angle-down" type="button" class="touch-btn angle-btn">▼ องศา</button>
-            <span id="hud-angle-val" class="angle-readout">45°</span>
-            <button id="btn-angle-up" type="button" class="touch-btn angle-btn">▲ องศา</button>
-          </div>
-        </div>
-
-        <!-- Right Cluster: Shot 1/2/SS + Skill + Cleanse + Hold FIRE -->
-        <div class="control-cluster right-cluster">
-          <div class="ammo-skill-col">
-            <div class="shot-buttons">
-              <button id="btn-shot-1" type="button" class="shot-btn active">Shot 1</button>
-              <button id="btn-shot-2" type="button" class="shot-btn">Shot 2</button>
-              <button id="btn-shot-ss" type="button" class="shot-btn ss-btn" disabled>SS 0%</button>
-            </div>
-            <div class="skill-buttons">
-              <button id="btn-use-skill" type="button" class="skill-btn">🛡️ SHIELD</button>
-              <button id="btn-use-cleanse" type="button" class="cleanse-btn hidden">✨ ล้างสถานะ</button>
-            </div>
-          </div>
-          <button id="btn-fire-charge" type="button" class="fire-btn">
-            <span>FIRE</span>
-            <small>กดค้างชาร์จ</small>
+      <!-- Bottom-Right: 3x2 Tactical Weapon/Skill Grid + Circular FIRE Button -->
+      <div class="right-arsenal-card">
+        <div class="weapon-grid">
+          <button type="button" class="weapon-slot active" data-weapon-slot="1" id="wslot-1">
+            <span class="w-ammo">∞</span>
+            <span class="w-icon">💣</span>
+            <span class="w-name">Cannon</span>
+          </button>
+          <button type="button" class="weapon-slot" data-weapon-slot="2" id="wslot-2">
+            <span class="w-ammo" id="wammo-2">3</span>
+            <span class="w-icon">🚀</span>
+            <span class="w-name">Cluster</span>
+          </button>
+          <button type="button" class="weapon-slot" data-weapon-slot="3" id="wslot-3">
+            <span class="w-ammo" id="wammo-3">3</span>
+            <span class="w-icon">⚡</span>
+            <span class="w-name">Laser</span>
+          </button>
+          <button type="button" class="weapon-slot" data-weapon-slot="4" id="wslot-4">
+            <span class="w-ammo" id="wammo-4">2</span>
+            <span class="w-icon" id="wicon-4">🕸️</span>
+            <span class="w-name" id="wname-4">Net</span>
+          </button>
+          <button type="button" class="weapon-slot" data-weapon-slot="5" id="wslot-5">
+            <span class="w-ammo" id="wammo-5">0</span>
+            <span class="w-icon">☢️</span>
+            <span class="w-name">Mega</span>
+          </button>
+          <button type="button" class="weapon-slot" data-weapon-slot="6" id="wslot-6">
+            <span class="w-ammo" id="wammo-6">1</span>
+            <span class="w-icon">☄️</span>
+            <span class="w-name">Barrage</span>
           </button>
         </div>
+
+        <button id="btn-fire-charge" type="button" class="round-fire-btn">
+          <span class="fire-main">FIRE</span>
+          <small class="fire-sub">กดค้างชาร์จ</small>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- IN-GAME ENVIRONMENT & WEATHER SWITCHER MODAL (เปลี่ยนพื้นหลัง/อากาศสดๆ ได้เลย) -->
+  <!-- ===================================================================== -->
+  <div id="env-settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card env-modal">
+      <div class="modal-header">
+        <h2>🌌 เปลี่ยนฉากพื้นหลัง &amp; สภาพภูมิอากาศ</h2>
+        <button id="btn-close-env-modal" type="button" class="btn btn-outline btn-sm">✕ ปิด</button>
+      </div>
+      <p class="muted-msg">เลือกเปลี่ยนบรรยากาศฉากและฟิสิกส์สภาพภูมิอากาศได้ทันที (หลุมระเบิดบนพื้นยังคงอยู่ครบ!)</p>
+
+      <div class="sub-heading">ฉากพื้นหลัง (Background Biome)</div>
+      <div id="modal-theme-grid" class="env-chip-grid"></div>
+
+      <div class="sub-heading">สภาพภูมิอากาศ (Weather &amp; Gravity/Wind Effect)</div>
+      <div id="modal-weather-grid" class="env-chip-grid"></div>
+
+      <div class="env-modal-footer">
+        <button id="btn-random-env" type="button" class="btn btn-gold btn-sm">🎲 สุ่มฉาก + สภาพอากาศ</button>
+        <button id="btn-apply-env-close" type="button" class="btn btn-primary btn-sm">✅ ตกลง</button>
       </div>
     </div>
   </div>
@@ -215,7 +332,6 @@
       <div id="studio-status" class="studio-status">ถ่ายรูปหรืออัปโหลดภาพใบหน้า เพื่อลบพื้นหลังเป็น 256×256 PNG โปร่งใส</div>
 
       <div class="studio-body">
-        <!-- Editor Side -->
         <div class="studio-editor-col">
           <div class="studio-source-row">
             <label class="btn btn-primary btn-sm file-label">
@@ -260,7 +376,6 @@
           </div>
         </div>
 
-        <!-- Gallery & Dynamic Reaction Heads Side -->
         <div class="studio-gallery-col">
           <div class="sub-heading">Dynamic Reaction Heads (สลับสีหน้าอัตโนมัติในเกม)</div>
           <div id="reaction-slots-preview" class="reaction-slots-preview"></div>
@@ -289,8 +404,8 @@
       <h2 id="result-title">🏆 VICTORY!</h2>
       <p id="result-desc"></p>
       <div class="result-actions">
-        <button id="btn-result-next" type="button" class="btn btn-gold">ลุยด่านต่อไป ▶</button>
-        <button id="btn-result-lobby" type="button" class="btn btn-outline">กลับหน้า Lobby</button>
+        <button id="btn-result-next" type="button" class="btn btn-gold">ลุยด่านถัดไป ▶</button>
+        <button id="btn-result-lobby" type="button" class="btn btn-outline">กลับหน้าแรก</button>
       </div>
     </div>
   </div>
