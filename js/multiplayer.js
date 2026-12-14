@@ -297,13 +297,16 @@ export class MultiplayerManager {
   /**
    * ซิงก์ผลหลังการระเบิด (หลุมระเบิดบนพื้น, HP ทุกตัว, แรงลมใหม่ และสลับเทิร์น)
    */
-  async commitTurnResult({ units, craters, nextTurnIndex, nextWind, winnerTeam = null }) {
+  async commitTurnResult({ units, craters, nextTurnIndex, nextWind, hazardTargetY, winnerTeam = null }) {
     if (!this.available || !this.roomId) return;
     const updates = {
       craters,
       turnIndex: nextTurnIndex,
       wind: nextWind
     };
+    if (typeof hazardTargetY === "number") {
+      updates.hazardTargetY = Math.round(hazardTargetY);
+    }
     if (winnerTeam !== null) {
       updates.status = "ended";
       updates.winnerTeam = winnerTeam;
@@ -312,6 +315,7 @@ export class MultiplayerManager {
       updates[`players/${u.id}/x`] = Math.round(u.x);
       updates[`players/${u.id}/y`] = Math.round(u.y);
       updates[`players/${u.id}/hp`] = Math.max(0, Math.round(u.hp));
+      updates[`players/${u.id}/hitCount`] = u.hitCount || 0;
       updates[`players/${u.id}/alive`] = Boolean(u.alive);
       updates[`players/${u.id}/reaction`] = u.reaction || "idle";
       updates[`players/${u.id}/statuses`] = u.statuses || {};

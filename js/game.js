@@ -14,6 +14,7 @@ import {
   SKILLS_META,
   MAP_THEMES,
   WEATHER_TYPES,
+  getHazardProfile,
   loadGameCatalog,
   loadPlayerProfile,
   savePlayerProfile,
@@ -30,7 +31,7 @@ import {
   simulateTrajectory,
   solveAIShot
 } from "./physics.js";
-import { GameRenderer, drawLayeredChibi } from "./renderer.js";
+import { GameRenderer, drawLayeredChibi, renderPortraitDisplay } from "./renderer.js";
 import { HeadStudioController, loadActiveReactionHeads } from "./head-studio.js";
 import {
   MultiplayerManager,
@@ -118,9 +119,11 @@ class ChibiGunboundApp {
     this.profile = loadPlayerProfile();
     this.reactionHeads = loadActiveReactionHeads();
 
-    // Environment & Weather state
-    this.activeThemeId = this.profile.selectedThemeId || "eclipse";
-    this.activeWeatherId = this.profile.selectedWeatherId || "heavy_gravity";
+    // Environment, Weather & Rising Hazard Tide (ระบบสุ่มทุกแมตช์!)
+    this.activeThemeId = MAP_THEMES[Math.floor(Math.random() * MAP_THEMES.length)].id;
+    this.activeWeatherId = WEATHER_TYPES[Math.floor(Math.random() * WEATHER_TYPES.length)].id;
+    this.hazardY = WORLD_HEIGHT - 22;
+    this.hazardTargetY = WORLD_HEIGHT - 22;
 
     // Runtime state
     this.mode = "lobby"; // 'lobby' | 'single' | 'hotseat' | 'multiplayer'
@@ -183,7 +186,6 @@ class ChibiGunboundApp {
     this.renderLobbyProfile();
     this.renderMobileSelector();
     this.renderCampaignBanner();
-    this.renderEnvironmentPickers();
     this.refreshLeaderboard();
 
     if (this.mp.available) {
@@ -210,6 +212,10 @@ class ChibiGunboundApp {
     return WEATHER_TYPES.find((w) => w.id === this.activeWeatherId) || WEATHER_TYPES[0];
   }
 
+  getActiveHazard() {
+    return getHazardProfile(this.activeThemeId, this.activeWeatherId);
+  }
+
   getEffectiveGravity() {
     return GRAVITY * (this.getActiveWeather().gravityMult || 1.0);
   }
@@ -218,77 +224,16 @@ class ChibiGunboundApp {
     return WIND_ACCEL_SCALE * (this.getActiveWeather().windMult || 1.0);
   }
 
-  setEnvironment(themeId, weatherId, notify = false) {
-    if (themeId && MAP_THEMES.some((t) => t.id === themeId)) {
-      this.activeThemeId = themeId;
-      this.profile.selectedThemeId = themeId;
-      if (this.terrain) {
-        this.terrain.setThemeById(themeId);
-      }
-    }
-    if (weatherId && WEATHER_TYPES.some((w) => w.id === weatherId)) {
-      this.activeWeatherId = weatherId;
-      this.profile.selectedWeatherId = weatherId;
-    }
-    savePlayerProfile(this.profile);
-    this.renderEnvironmentPickers();
-    this.updateBattleHUD();
-
-    if (this.mode === "multiplayer" && this.mp.isHost) {
-      this.mp.syncEnvironment(this.activeThemeId, this.activeWeatherId);
-    }
-    if (notify) {
-      const th = this.getActiveTheme();
-      const wt = this.getActiveWeather();
-      this.showToast(`${th.icon} เปลี่ยนฉากเป็น "${th.name}" • ${wt.icon} ${wt.name}`);
-    }
-  }
-
-  renderEnvironmentPickers() {
-    const renderThemesInto = (containerId) => {
-      const el = document.getElementById(containerId);
-      if (!el) return;
-      el.innerHTML = "";
-      MAP_THEMES.forEach((t) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = `env-chip ${this.activeThemeId === t.id ? "active" : ""}`;
-        btn.innerHTML = `
-          <span class="env-chip-icon">${t.icon}</span>
-          <div class="env-chip-text">
-            <strong>${t.name}</strong>
-            <small style="color:${t.rimColor}">● ขอบสนามพลังสีนีออน</small>
-          </div>
-        `;
-        btn.addEventListener("click", () => this.setEnvironment(t.id, null, true));
-        el.appendChild(btn);
-      });
-    };
-
-    const renderWeathersInto = (containerId) => {
-      const el = document.getElementById(containerId);
-      if (!el) return;
-      el.innerHTML = "";
-      WEATHER_TYPES.forEach((w) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = `env-chip ${this.activeWeatherId === w.id ? "active" : ""}`;
-        btn.innerHTML = `
-          <span class="env-chip-icon">${w.icon}</span>
-          <div class="env-chip-text">
-            <strong>${w.name}</strong>
-            <small>${w.desc}</small>
-          </div>
-        `;
-        btn.addEventListener("click", () => this.setEnvironment(null, w.id, true));
-        el.appendChild(btn);
-      });
-    };
-
-    renderThemesInto("lobby-theme-grid");
-    renderThemesInto("modal-theme-grid");
-    renderWeathersInto("lobby-weather-grid");
-    renderWeathersInto("modal-weather-grid");
+  /**
+   * สุ่มฉากพื้นหลังและสภาพภูมิอากาศใหม่ทุกครั้งที่เริ่มแมตช์ พร้อมรีเซ็ตระดับน้ำ/ลาวา
+   */
+  rollRandomEnvironment() {
+    const randTheme = MAP_THEMES[Math.floor(Math.random() * MAP_THEMES.length)];
+    const randWeather = WEATHER_TYPES[Math.floor(Math.random() * WEATHER_TYPES.length)];
+    this.activeThemeId = randTheme.id;
+    this.activeWeatherId = randWeather.id;
+    this.hazardY = WORLD_HEIGHT - 22;
+    this.hazardTargetY = WORLD_HEIGHT - 22;
   }
 
   // =========================================================================
@@ -475,24 +420,25 @@ class ChibiGunboundApp {
   async refreshLeaderboard() {
     const listEl = document.getElementById("leaderboard-list");
     if (!listEl) return;
-    listEl.innerHTML = `<div class="muted-msg">กำลังโหลดอันดับ...</div>`;
+    listEl.innerHTML = `<div class="muted-msg">กำลังโหลดทำเนียบผู้เล่นที่เก่งที่สุด...</div>`;
     const rows = await fetchLeaderboard(15);
     if (rows.length === 0) {
-      listEl.innerHTML = `<div class="muted-msg">ยังไม่มีสถิติผู้เล่น เริ่มลุยด่านแรกเพื่อบันทึกชื่อขึ้นตารางอันดับ!</div>`;
+      listEl.innerHTML = `<div class="muted-msg">ยังไม่มีสถิติผู้เล่น กด "เริ่มเกมลุยด่านทันที" เพื่อขึ้นครองอันดับ #1 คนแรก!</div>`;
       return;
     }
+    const medalFor = (i) => (i === 0 ? "🥇 #1" : i === 1 ? "🥈 #2" : i === 2 ? "🥉 #3" : `#${i + 1}`);
     listEl.innerHTML = rows
       .map(
         (r, idx) => `
-      <div class="lb-row">
-        <span class="lb-rank">#${idx + 1}</span>
+      <div class="lb-row ${idx < 3 ? `top-${idx + 1}` : ""}">
+        <span class="lb-rank">${medalFor(idx)}</span>
         <img class="lb-avatar" src="${r.headUrl || createDefaultHeadDataUrl()}" alt="" />
         <div class="lb-info">
-          <strong>${r.name}</strong>
+          <strong>${r.name} ${idx === 0 ? "👑" : ""}</strong>
           <small>LV.${r.level || 1} ${r.className || ""} • เคลียร์ด่าน ${r.maxStage || 0}</small>
         </div>
         <div class="lb-score">
-          <strong>${(r.score || 0).toLocaleString()}</strong>
+          <strong>${(r.score || 0).toLocaleString()} แต้ม</strong>
           <small>${r.wins || 0} ชนะ</small>
         </div>
       </div>
@@ -533,8 +479,12 @@ class ChibiGunboundApp {
         btn.classList.add("active");
         document.querySelectorAll(".lobby-tab-panel").forEach((p) => p.classList.add("hidden"));
         document.getElementById(`panel-${tab}`)?.classList.remove("hidden");
-        if (tab === "leaderboard") this.refreshLeaderboard();
+        if (tab === "play") this.refreshLeaderboard();
       });
+    });
+
+    document.getElementById("btn-refresh-lb")?.addEventListener("click", () => {
+      this.refreshLeaderboard();
     });
 
     document.getElementById("pilot-name-input")?.addEventListener("change", (e) => {
@@ -614,23 +564,6 @@ class ChibiGunboundApp {
       e.currentTarget.textContent = this.sfx.muted ? "🔇" : "🔊";
     });
 
-    const openEnvModal = () => {
-      this.renderEnvironmentPickers();
-      document.getElementById("env-settings-modal")?.classList.remove("hidden");
-    };
-    const closeEnvModal = () => {
-      document.getElementById("env-settings-modal")?.classList.add("hidden");
-    };
-    document.getElementById("btn-open-env-modal")?.addEventListener("click", openEnvModal);
-    document.getElementById("btn-env-pill")?.addEventListener("click", openEnvModal);
-    document.getElementById("btn-close-env-modal")?.addEventListener("click", closeEnvModal);
-    document.getElementById("btn-apply-env-close")?.addEventListener("click", closeEnvModal);
-    document.getElementById("btn-random-env")?.addEventListener("click", () => {
-      const randTheme = MAP_THEMES[Math.floor(Math.random() * MAP_THEMES.length)];
-      const randWeather = WEATHER_TYPES[Math.floor(Math.random() * WEATHER_TYPES.length)];
-      this.setEnvironment(randTheme.id, randWeather.id, true);
-    });
-
     // Exit / Result buttons
     document.getElementById("btn-exit-battle")?.addEventListener("click", () => this.returnToLobby());
     document.getElementById("btn-result-lobby")?.addEventListener("click", () => this.returnToLobby());
@@ -676,6 +609,7 @@ class ChibiGunboundApp {
 
   async handleCreateOnlineRoom() {
     const mode = document.getElementById("mp-mode-select")?.value || "1v1";
+    this.rollRandomEnvironment();
     try {
       const roomId = await this.mp.createRoom(mode, this.buildOnlinePlayerPayload(), {
         themeIndex: this.getThemeIndex(this.activeThemeId),
@@ -794,6 +728,7 @@ class ChibiGunboundApp {
       headTransform: cfg.headTransform || { offsetX: 0, offsetY: -36, scale: 0.92, rotation: 0 },
       reaction: "idle",
       hurtTimer: 0,
+      hitCount: 0,
       alive: true,
       statuses: {
         stunTurns: 0,
@@ -822,7 +757,6 @@ class ChibiGunboundApp {
     this.floatingTexts = [];
     document.getElementById("battle-screen")?.classList.add("hidden");
     document.getElementById("battle-result-modal")?.classList.add("hidden");
-    document.getElementById("env-settings-modal")?.classList.add("hidden");
     document.getElementById("lobby-screen")?.classList.remove("hidden");
     this.renderLobbyProfile();
     this.renderMobileSelector();
@@ -835,9 +769,10 @@ class ChibiGunboundApp {
     this.currentStage = Number(monster.stage || 1);
     this.currentMonster = monster;
     this.turnNumber = 1;
+    this.rollRandomEnvironment();
 
     this.terrain = new TerrainMap(
-      this.currentStage * 7919 + 137,
+      this.currentStage * 7919 + Math.floor(Math.random() * 500),
       this.getThemeIndex(this.activeThemeId)
     );
 
@@ -886,6 +821,7 @@ class ChibiGunboundApp {
     this.mode = "hotseat";
     this.currentMonster = null;
     this.turnNumber = 1;
+    this.rollRandomEnvironment();
     this.terrain = new TerrainMap(
       Math.floor(Math.random() * 99999),
       this.getThemeIndex(this.activeThemeId)
@@ -933,6 +869,8 @@ class ChibiGunboundApp {
     this.turnNumber = room.turnNumber || 1;
     if (room.themeId) this.activeThemeId = room.themeId;
     if (room.weatherId) this.activeWeatherId = room.weatherId;
+    this.hazardY = WORLD_HEIGHT - 22;
+    this.hazardTargetY = room.hazardTargetY || WORLD_HEIGHT - 22;
 
     this.terrain = new TerrainMap(
       room.mapSeed || 101,
@@ -991,6 +929,9 @@ class ChibiGunboundApp {
     if (room.weatherId && room.weatherId !== this.activeWeatherId) {
       this.activeWeatherId = room.weatherId;
     }
+    if (typeof room.hazardTargetY === "number") {
+      this.hazardTargetY = room.hazardTargetY;
+    }
     this.terrain.syncCraters(room.craters || []);
 
     const remotePlayers = room.players || {};
@@ -1006,6 +947,7 @@ class ChibiGunboundApp {
       }
       if (this.phase !== "firing") {
         if (typeof rp.hp === "number") unit.hp = rp.hp;
+        if (typeof rp.hitCount === "number") unit.hitCount = rp.hitCount;
         if (typeof rp.alive === "boolean") unit.alive = rp.alive;
         if (rp.statuses) unit.statuses = { ...unit.statuses, ...rp.statuses };
       }
@@ -1077,6 +1019,24 @@ class ChibiGunboundApp {
 
     const active = this.getActiveUnit();
     if (!active) return;
+
+    // เช็กว่าตัวละครยืนแช่ขอบน้ำท่วม / ลาวาอยู่หรือไม่ (โดนดาเมจเผา/จม 18% ต่อเทิร์น บีบให้ต้องปีนหนี!)
+    if (active.y >= this.hazardY - 3) {
+      const hz = this.getActiveHazard();
+      const burnDmg = Math.max(45, Math.round(active.maxHp * 0.18));
+      active.hp = Math.max(0, active.hp - burnDmg);
+      active.hitCount = (active.hitCount || 0) + 1;
+      active.hurtTimer = 2.2;
+      active.reaction = "hurt";
+      this.addFloatingText(active.x, active.y - 68, `${hz.icon} -${burnDmg}`, hz.crestColor, 20);
+      if (active.hp <= 0) {
+        active.alive = false;
+        this.spawnExplosionVFX(active.x, this.hazardY, 50, hz.crestColor);
+        this.addFloatingText(active.x, this.hazardY - 26, hz.koText, hz.crestColor, 24);
+        if (this.checkVictoryCondition()) return;
+        return this.beginTurn();
+      }
+    }
 
     const weatherFuelMult = this.getActiveWeather().fuelMult || 1.0;
     const slowMult = active.statuses.slowTurns > 0 ? 0.45 : 1.0;
@@ -1421,13 +1381,16 @@ class ChibiGunboundApp {
             dmg = Math.round(dmg * (1 - reducePct / 100));
             if (shooter && shooter.id !== target.id && shooter.alive && reflected > 0) {
               shooter.hp = Math.max(1, shooter.hp - reflected);
+              shooter.hitCount = (shooter.hitCount || 0) + 1;
+              shooter.hurtTimer = 1.8;
               this.addFloatingText(shooter.x, shooter.y - 76, `🛡️ สะท้อน -${reflected}`, "#38bdf8", 16);
             }
           }
         }
 
         target.hp = Math.max(0, target.hp - dmg);
-        target.hurtTimer = 1.15;
+        target.hitCount = (target.hitCount || 0) + 1;
+        target.hurtTimer = 2.5;
         target.reaction = "hurt";
         target.ssCharge = Math.min(100, target.ssCharge + 28);
         this.addFloatingText(target.x, target.y - 64, `-${dmg}`, "#fef08a", big ? 25 : 20);
@@ -1634,6 +1597,12 @@ class ChibiGunboundApp {
     const nextWind = this.randomWind();
     this.turnNumber++;
 
+    // ยกระดับน้ำท่วม / ลาวา / บึงกรด ขึ้นทุกเทิร์นเพื่อให้เกมบีบพื้นที่และจบไวขึ้น!
+    const riseAmount = this.turnNumber >= 6 ? 24 : 17;
+    this.hazardTargetY = Math.max(295, this.hazardTargetY - riseAmount);
+    const hz = this.getActiveHazard();
+    this.showToast(`${hz.icon} ระวัง! ${hz.name}กำลังเพิ่มระดับสูงขึ้น!`);
+
     if (this.mode === "multiplayer") {
       if (prev && prev.id === this.mp.playerId) {
         const team0Alive = this.units.some((u) => u.team === 0 && u.alive);
@@ -1644,6 +1613,7 @@ class ChibiGunboundApp {
           craters: this.terrain.craters,
           nextTurnIndex: nextIndex,
           nextWind,
+          hazardTargetY: this.hazardTargetY,
           winnerTeam
         });
       }
@@ -1684,7 +1654,13 @@ class ChibiGunboundApp {
       this.shakeAmount = Math.max(0, this.shakeAmount - dt * 36);
     }
 
-    // 1. Gravity settling on destructible terrain
+    // ค่อยๆ เลื่อนระดับน้ำท่วม / ลาวาขึ้นอย่างนุ่มนวล
+    if (Math.abs(this.hazardTargetY - this.hazardY) > 0.2) {
+      this.hazardY += (this.hazardTargetY - this.hazardY) * Math.min(1, dt * 3.0);
+    }
+    const hazard = this.getActiveHazard();
+
+    // 1. Gravity settling on destructible terrain + จมน้ำ/ลาวา K.O.
     for (const u of this.units) {
       if (!u.alive) continue;
       if (u.hurtTimer > 0) u.hurtTimer = Math.max(0, u.hurtTimer - dt);
@@ -1708,15 +1684,26 @@ class ChibiGunboundApp {
           }
         }
         if (!landed) u.y = nextY;
-
-        if (u.y > WORLD_HEIGHT + 34) {
-          u.hp = 0;
-          u.alive = false;
-          this.addFloatingText(u.x, WORLD_HEIGHT - 30, "🌊 FALL K.O.!", "#38bdf8", 24);
-        }
       } else {
         u.vy = 0;
         u.slopeAngle = this.terrain.getSlopeAngle(u.x, u.y);
+      }
+
+      // ตรวจว่าตัวละครจมลงไปใต้ระดับน้ำท่วม / ลาวา หรือตกเหวหรือไม่!
+      if (u.y >= this.hazardY + 15 || u.y > WORLD_HEIGHT + 30) {
+        u.hp = 0;
+        u.hitCount = (u.hitCount || 0) + 2;
+        u.hurtTimer = 3.0;
+        u.alive = false;
+        this.sfx.playExplosion(true);
+        this.spawnExplosionVFX(u.x, Math.min(WORLD_HEIGHT - 12, this.hazardY), 52, hazard.crestColor);
+        this.addFloatingText(
+          u.x,
+          Math.min(WORLD_HEIGHT - 28, this.hazardY - 22),
+          hazard.koText,
+          hazard.crestColor,
+          23
+        );
       }
     }
 
@@ -1890,6 +1877,8 @@ class ChibiGunboundApp {
     this.renderer.render({
       terrain: this.terrain,
       weather: this.getActiveWeather(),
+      hazard: this.getActiveHazard(),
+      hazardY: this.hazardY,
       units: this.units,
       activeUnitId: active?.id,
       projectiles: this.projectiles,
@@ -1905,7 +1894,7 @@ class ChibiGunboundApp {
   updateBattleHUD() {
     const active = this.getActiveUnit();
 
-    // 1. TEAM ALPHA & TEAM BETA Top Cards
+    // 1. TEAM ALPHA & TEAM BETA Top Cards (วาด Live Portrait พร้อมหัวโน หัวปูด ตาเข ตาบวม!)
     const updateTeamCard = (teamNum, prefix) => {
       const members = this.units.filter((u) => u.team === teamNum);
       if (members.length === 0) return;
@@ -1918,9 +1907,17 @@ class ChibiGunboundApp {
         lead.headUrl ||
         createDefaultHeadDataUrl();
 
-      const avEl = document.getElementById(`hud-${prefix}-avatar`);
-      if (avEl && avEl.getAttribute("src") !== avatarUrl) {
-        avEl.setAttribute("src", avatarUrl);
+      const portraitCanvas = document.getElementById(`hud-${prefix}-portrait`);
+      if (portraitCanvas) {
+        renderPortraitDisplay(portraitCanvas, {
+          headUrl: avatarUrl,
+          hp: lead.hp,
+          maxHp: lead.maxHp,
+          hitCount: lead.hitCount || 0,
+          hurtTimer: lead.hurtTimer || 0,
+          reaction: lead.reaction,
+          time: this.time
+        });
       }
       const hpTxt = document.getElementById(`hud-${prefix}-hp-text`);
       if (hpTxt) hpTxt.textContent = `${curHp} / ${maxHp}`;
@@ -1939,7 +1936,7 @@ class ChibiGunboundApp {
     updateTeamCard(0, "alpha");
     updateTeamCard(1, "beta");
 
-    // 2. Top-Center Turn + Wind + Timer + Environment/Weather Pill
+    // 2. Top-Center Turn + Wind + Timer + Random Environment & Rising Hazard Info
     const turnTitle = document.getElementById("hud-turn-title");
     if (turnTitle && active) {
       const teamName = active.team === 0 ? "ALPHA" : "BETA";
@@ -1957,11 +1954,12 @@ class ChibiGunboundApp {
     const timerText = document.getElementById("hud-timer-text");
     if (timerText) timerText.textContent = `${Math.max(0, Math.ceil(this.turnTimer))}`;
 
-    const envPill = document.getElementById("btn-env-pill");
+    const envPill = document.getElementById("hud-env-pill");
     if (envPill) {
       const th = this.getActiveTheme();
       const wt = this.getActiveWeather();
-      envPill.textContent = `${th.icon} ${th.name} • ${wt.name}`;
+      const hz = this.getActiveHazard();
+      envPill.textContent = `${th.icon} ${th.name} • ${wt.name} • ${hz.icon} ${hz.name}ขึ้นทุกเทิร์น`;
     }
 
     // 3. Bottom-Left Fuel + Angle + Cleanse

@@ -62,20 +62,20 @@ export class TerrainMap {
     const rng = createSeededRandom(this.seed);
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // สร้างสันเขาให้อยู่โซนกลางจอ (y = 235..415) เพื่อไม่ให้ปุ่มมุมล่างซ้าย/ขวาบังตัวละครบนมือถือแนวนอน
+    // ลดความสูงของภูเขาลง ~25% (ยอดสูงสุดประมาณ y=320..455 จากความสูงจอ 600) เพื่อให้โปร่งโล่งบนจอมือถือ
     const numAnchors = 11;
     const anchors = [];
     for (let i = 0; i <= numAnchors; i++) {
       const t = i / numAnchors;
       const ax = t * this.width;
-      const centerPeak = Math.sin(t * Math.PI) * 95;
-      const wave = (rng() - 0.48) * 115;
-      let ay = 385 - centerPeak + wave;
-      // ล็อกแท่นยืนฝั่งซ้ายและขวาให้อยู่สูงพ้นแผงควบคุมด้านล่างเสมอ
+      const centerPeak = Math.sin(t * Math.PI) * 68;
+      const wave = (rng() - 0.48) * 85;
+      let ay = 445 - centerPeak + wave;
+      // แท่นยืนฝั่งซ้ายและขวาความสูงกำลังดี ไม่สูงเทอะทะ และอยู่เหนือระดับน้ำ/ลาวาเริ่มต้น
       if (i <= 2 || i >= numAnchors - 2) {
-        ay = 345 + (rng() - 0.5) * 44;
+        ay = 418 + (rng() - 0.5) * 34;
       }
-      ay = Math.max(225, Math.min(430, ay));
+      ay = Math.max(315, Math.min(475, ay));
       anchors.push({ x: ax, y: ay });
     }
 
