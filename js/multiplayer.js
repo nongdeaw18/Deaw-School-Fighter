@@ -234,21 +234,21 @@ export class MultiplayerManager {
     }
 
     t0.forEach((p, idx) => {
-      const spawnX = 190 + idx * 140;
+      const spawnX = 180 + idx * 125;
       updates[`players/${p.id}/team`] = 0;
       updates[`players/${p.id}/x`] = spawnX;
       updates[`players/${p.id}/facing`] = 1;
-      updates[`players/${p.id}/angle`] = 45;
+      updates[`players/${p.id}/angle`] = 52;
       updates[`players/${p.id}/hp`] = p.maxHp || 1000;
       updates[`players/${p.id}/alive`] = true;
       updates[`players/${p.id}/reaction`] = "idle";
     });
     t1.forEach((p, idx) => {
-      const spawnX = 1010 - idx * 140;
+      const spawnX = 940 - idx * 125;
       updates[`players/${p.id}/team`] = 1;
       updates[`players/${p.id}/x`] = spawnX;
       updates[`players/${p.id}/facing`] = -1;
-      updates[`players/${p.id}/angle`] = 45;
+      updates[`players/${p.id}/angle`] = 52;
       updates[`players/${p.id}/hp`] = p.maxHp || 1000;
       updates[`players/${p.id}/alive`] = true;
       updates[`players/${p.id}/reaction`] = "idle";

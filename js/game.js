@@ -106,6 +106,79 @@ class SoundFX {
     osc.start();
     osc.stop(ctx.currentTime + 0.25);
   }
+  playPickup() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [523.25, 659.25, 783.99].forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.06);
+      gain.gain.setValueAtTime(0.18, now + idx * 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.16);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(now + idx * 0.06);
+      osc.stop(now + idx * 0.06 + 0.17);
+    });
+  }
+  /**
+   * เสียงตดสุดฮาเมื่อยิงพลาดเป้า (ปู๊ดดดด~💨)
+   */
+  playFart() {
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = 0.52;
+
+    // 1. Bass sawtooth rasp sweeping down
+    const osc = ctx.createOscillator();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(132, now);
+    osc.frequency.exponentialRampToValueAtTime(64, now + 0.22);
+    osc.frequency.exponentialRampToValueAtTime(43, now + dur);
+
+    // 2. Flutter LFO (สร้างจังหวะสั่นพร่า ปู๊ด-ปู๊ด-ปู๊ด)
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    lfo.type = "square";
+    lfo.frequency.setValueAtTime(25, now);
+    lfo.frequency.linearRampToValueAtTime(16, now + dur);
+    lfoGain.gain.setValueAtTime(24, now);
+    lfo.connect(lfoGain).connect(osc.frequency);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(340, now);
+    filter.Q.value = 4.5;
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.01, now);
+    master.gain.linearRampToValueAtTime(0.45, now + 0.04);
+    master.gain.setValueAtTime(0.42, now + 0.26);
+    master.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    // 3. เสียงลมแทรกเบาๆ ให้สมจริง
+    const nBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const nd = nBuf.getChannelData(0);
+    for (let i = 0; i < nd.length; i++) {
+      nd[i] = (Math.random() * 2 - 1) * 0.35;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = nBuf;
+    const nFilter = ctx.createBiquadFilter();
+    nFilter.type = "bandpass";
+    nFilter.frequency.value = 210;
+
+    osc.connect(filter).connect(master).connect(ctx.destination);
+    noise.connect(nFilter).connect(master);
+
+    lfo.start(now);
+    osc.start(now);
+    noise.start(now);
+    lfo.stop(now + dur);
+    osc.stop(now + dur);
+  }
 }
 
 // =========================================================================
@@ -119,11 +192,14 @@ class ChibiGunboundApp {
     this.profile = loadPlayerProfile();
     this.reactionHeads = loadActiveReactionHeads();
 
-    // Environment, Weather & Rising Hazard Tide (ระบบสุ่มทุกแมตช์!)
+    // Environment, Weather & 3-Minute (180s) Rising Hazard Tide
     this.activeThemeId = MAP_THEMES[Math.floor(Math.random() * MAP_THEMES.length)].id;
     this.activeWeatherId = WEATHER_TYPES[Math.floor(Math.random() * WEATHER_TYPES.length)].id;
-    this.hazardY = WORLD_HEIGHT - 22;
-    this.hazardTargetY = WORLD_HEIGHT - 22;
+    this.battleElapsed = 0;
+    this.hazardWarned60 = false;
+    this.hazardWarned120 = false;
+    this.hazardY = WORLD_HEIGHT - 10;
+    this.hazardTargetY = WORLD_HEIGHT - 10;
 
     // Runtime state
     this.mode = "lobby"; // 'lobby' | 'single' | 'hotseat' | 'multiplayer'
@@ -146,6 +222,9 @@ class ChibiGunboundApp {
     this.projectiles = [];
     this.particles = [];
     this.floatingTexts = [];
+    this.supplyDrops = [];
+    this.currentShotHitAny = false;
+    this.lastShooterId = null;
 
     // 6-Slot Weapon Selection (1..6)
     this.selectedWeaponSlot = 1;
@@ -225,15 +304,18 @@ class ChibiGunboundApp {
   }
 
   /**
-   * สุ่มฉากพื้นหลังและสภาพภูมิอากาศใหม่ทุกครั้งที่เริ่มแมตช์ พร้อมรีเซ็ตระดับน้ำ/ลาวา
+   * สุ่มฉากพื้นหลังและสภาพภูมิอากาศใหม่ทุกครั้งที่เริ่มแมตช์ พร้อมรีเซ็ตเวลาน้ำขึ้น 3 นาที (180 วินาที)
    */
   rollRandomEnvironment() {
     const randTheme = MAP_THEMES[Math.floor(Math.random() * MAP_THEMES.length)];
     const randWeather = WEATHER_TYPES[Math.floor(Math.random() * WEATHER_TYPES.length)];
     this.activeThemeId = randTheme.id;
     this.activeWeatherId = randWeather.id;
-    this.hazardY = WORLD_HEIGHT - 22;
-    this.hazardTargetY = WORLD_HEIGHT - 22;
+    this.battleElapsed = 0;
+    this.hazardWarned60 = false;
+    this.hazardWarned120 = false;
+    this.hazardY = WORLD_HEIGHT - 10;
+    this.hazardTargetY = WORLD_HEIGHT - 10;
   }
 
   // =========================================================================
@@ -582,6 +664,7 @@ class ChibiGunboundApp {
   }
 
   buildOnlinePlayerPayload() {
+    this.reactionHeads = loadActiveReactionHeads();
     const mobile = this.getSelectedMobile();
     return {
       name: this.profile.name,
@@ -740,13 +823,32 @@ class ChibiGunboundApp {
     };
   }
 
+  async enterFullscreenLandscape() {
+    try {
+      const el = document.documentElement;
+      const req = el.requestFullscreen || el.webkitRequestFullscreen;
+      if (req && !document.fullscreenElement && !document.webkitFullscreenElement) {
+        await req.call(el);
+      }
+      if (screen.orientation && screen.orientation.lock) {
+        await screen.orientation.lock("landscape").catch(() => {});
+      }
+    } catch {
+      // บาง WebView ไม่รองรับ Fullscreen API แต่หน้าจอจะขยายเต็ม 100dvw/100dvh อัตโนมัติ
+    }
+  }
+
   openBattleScreen() {
+    this.enterFullscreenLandscape();
     document.getElementById("lobby-screen")?.classList.add("hidden");
     document.getElementById("battle-screen")?.classList.remove("hidden");
     document.getElementById("battle-result-modal")?.classList.add("hidden");
   }
 
   returnToLobby() {
+    if (document.fullscreenElement && document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    }
     if (this.mode === "multiplayer") {
       this.mp.leaveRoom();
     }
@@ -755,6 +857,9 @@ class ChibiGunboundApp {
     this.projectiles = [];
     this.particles = [];
     this.floatingTexts = [];
+    this.supplyDrops = [];
+    this.currentShotHitAny = false;
+    this.lastShooterId = null;
     document.getElementById("battle-screen")?.classList.add("hidden");
     document.getElementById("battle-result-modal")?.classList.add("hidden");
     document.getElementById("lobby-screen")?.classList.remove("hidden");
@@ -765,6 +870,7 @@ class ChibiGunboundApp {
   }
 
   startSinglePlayerStage(monster) {
+    this.reactionHeads = loadActiveReactionHeads();
     this.mode = "single";
     this.currentStage = Number(monster.stage || 1);
     this.currentMonster = monster;
@@ -783,7 +889,8 @@ class ChibiGunboundApp {
       team: 0,
       isAI: false,
       isLocalControl: true,
-      x: 280,
+      x: 205,
+      angle: 52,
       facing: 1,
       headUrl: this.reactionHeads.urls.idle,
       reactionHeads: this.reactionHeads.urls
@@ -795,7 +902,8 @@ class ChibiGunboundApp {
       team: 1,
       isAI: true,
       isLocalControl: false,
-      x: 1080,
+      x: 915,
+      angle: 52,
       facing: -1,
       headUrl:
         monster.headUrl ||
@@ -811,13 +919,19 @@ class ChibiGunboundApp {
     this.projectiles = [];
     this.particles = [];
     this.floatingTexts = [];
+    this.supplyDrops = [];
+    this.currentShotHitAny = false;
+    this.lastShooterId = null;
     this.wind = this.randomWind();
 
+    // รีเซ็ตของดรอปเมื่อเริ่มแมตช์ใหม่
+    this.supplyDrops = [];
     this.openBattleScreen();
     this.beginTurn();
   }
 
   startHotseatBattle() {
+    this.reactionHeads = loadActiveReactionHeads();
     this.mode = "hotseat";
     this.currentMonster = null;
     this.turnNumber = 1;
@@ -833,7 +947,8 @@ class ChibiGunboundApp {
       name: this.profile.name,
       team: 0,
       isLocalControl: true,
-      x: 280,
+      x: 205,
+      angle: 52,
       facing: 1,
       headUrl: this.reactionHeads.urls.idle,
       reactionHeads: this.reactionHeads.urls
@@ -845,7 +960,8 @@ class ChibiGunboundApp {
       name: "CyberBot",
       team: 1,
       isLocalControl: true,
-      x: 1080,
+      x: 915,
+      angle: 52,
       facing: -1,
       headUrl: createDefaultHeadDataUrl({ hair: "#dc2626", accessory: "horns" })
     });
@@ -857,8 +973,13 @@ class ChibiGunboundApp {
     this.projectiles = [];
     this.particles = [];
     this.floatingTexts = [];
+    this.supplyDrops = [];
+    this.currentShotHitAny = false;
+    this.lastShooterId = null;
     this.wind = this.randomWind();
 
+    // รีเซ็ตของดรอปเมื่อเริ่มแมตช์ใหม่
+    this.supplyDrops = [];
     this.openBattleScreen();
     this.beginTurn();
   }
@@ -915,7 +1036,12 @@ class ChibiGunboundApp {
     this.projectiles = [];
     this.particles = [];
     this.floatingTexts = [];
+    this.supplyDrops = [];
+    this.currentShotHitAny = false;
+    this.lastShooterId = null;
 
+    // รีเซ็ตของดรอปเมื่อเริ่มแมตช์ใหม่
+    this.supplyDrops = [];
     this.openBattleScreen();
     this.beginTurn();
   }
@@ -1045,6 +1171,11 @@ class ChibiGunboundApp {
     if (active.skillCooldownLeft > 0) active.skillCooldownLeft--;
     if (active.statuses.shieldTurns > 0) active.statuses.shieldTurns--;
 
+    // ปล่อยของดรอป (Supply Crate ร่มชูชีพ) ลงมาช่วยผู้เล่นทุกๆ 2 เทิร์น!
+    if (this.turnNumber >= 2 && this.turnNumber % 2 === 0 && this.supplyDrops.length < 3) {
+      this.spawnSupplyDrop();
+    }
+
     this.phase = "aim";
     this.turnTimer = 20;
     this.isCharging = false;
@@ -1064,6 +1195,59 @@ class ChibiGunboundApp {
     if (active.isAI && this.mode === "single") {
       setTimeout(() => this.runAITurn(active), 900);
     }
+  }
+
+  /**
+   * ปล่อยกล่องไอเทมช่วยเหลือติดร่มชูชีพลงมาจากฟ้า (เดินชนหรือยิงใส่กล่องเพื่อเก็บได้ทันที!)
+   */
+  spawnSupplyDrop() {
+    const catalog = [
+      { type: "heal", icon: "💚", label: "+320 HP", color: "#4ade80" },
+      { type: "atk", icon: "🔥", label: "ATK +50%", color: "#fb923c" },
+      { type: "shield", icon: "🛡️", label: "โล่พลังงาน", color: "#38bdf8" },
+      { type: "ss", icon: "☢️", label: "MEGA 100%", color: "#f43f5e" },
+      { type: "ammo", icon: "🎁", label: "+กระสุนพิเศษ", color: "#facc15" }
+    ];
+    const pick = catalog[Math.floor(Math.random() * catalog.length)];
+    // สุ่มจุดตกทั้งฝั่งซ้าย กลางเนิน หรือฝั่งขวา
+    const dropX = Math.round(135 + Math.random() * (WORLD_WIDTH - 270));
+    this.supplyDrops.push({
+      id: "drop_" + Date.now() + "_" + Math.floor(Math.random() * 999),
+      x: dropX,
+      y: -25,
+      vy: 68,
+      landed: false,
+      ...pick
+    });
+    this.showToast(`🪂 กล่องไอเทม (${pick.icon} ${pick.label}) กำลังร่อนร่มชูชีพลงมา! เดินเก็บหรือยิงใส่กล่องได้เลย`);
+  }
+
+  collectSupplyCrate(unit, crate) {
+    if (!unit || !unit.alive) return;
+    this.sfx.playPickup();
+    if (crate.type === "heal") {
+      const heal = 320;
+      unit.hp = Math.min(unit.maxHp, unit.hp + heal);
+      unit.hitCount = Math.max(0, (unit.hitCount || 0) - 1);
+      this.addFloatingText(unit.x, unit.y - 86, `💚 +${heal} HP!`, "#4ade80", 20);
+    } else if (crate.type === "atk") {
+      unit.statuses.atkBoost = true;
+      this.addFloatingText(unit.x, unit.y - 86, "🔥 พลังยิงนัดหน้า +50%!", "#fb923c", 20);
+    } else if (crate.type === "shield") {
+      unit.statuses.shieldTurns = 2;
+      unit.statuses.shieldReducePct = 50;
+      this.addFloatingText(unit.x, unit.y - 86, "🛡️ ได้รับโล่ลดดาเมจ 50%!", "#38bdf8", 20);
+    } else if (crate.type === "ss") {
+      unit.ssCharge = 100;
+      this.addFloatingText(unit.x, unit.y - 86, "☢️ MEGA SS เต็ม 100%!", "#f43f5e", 21);
+    } else {
+      unit.ammo.cluster += 2;
+      unit.ammo.laser += 2;
+      unit.ammo.barrage += 1;
+      this.addFloatingText(unit.x, unit.y - 86, "🎁 เติมอาวุธพิเศษเต็มพิกัด!", "#fde047", 20);
+    }
+    this.spawnExplosionVFX(crate.x, crate.y - 12, 28, crate.color);
+    this.updateBattleHUD();
   }
 
   isWeaponSlotUsable(unit, slot) {
@@ -1149,6 +1333,7 @@ class ChibiGunboundApp {
         targetX: target.x,
         targetY: target.y,
         wind: this.wind,
+        terrain: this.terrain,
         gravity: this.getEffectiveGravity(),
         windScale: this.getEffectiveWindScale(),
         inaccuracy
@@ -1253,9 +1438,13 @@ class ChibiGunboundApp {
 
   spawnWeaponProjectiles(unit, powerRatio, weaponKey, skillType, wind) {
     this.phase = "firing";
+    this.currentShotHitAny = false;
+    this.lastShooterId = unit.id;
     const startX = unit.x + unit.facing * 24;
-    const startY = unit.y - 26;
+    const startY = unit.y - 28;
     const weatherDmgMult = this.getActiveWeather().damageMult || 1.0;
+    const boostMult = unit.statuses?.atkBoost ? 1.5 : 1.0;
+    if (unit.statuses) unit.statuses.atkBoost = false;
     const isHeavy = weaponKey === "mega" || weaponKey === "barrage";
     this.sfx.playShoot(isHeavy);
 
@@ -1274,7 +1463,7 @@ class ChibiGunboundApp {
         wind,
         shotType: weaponKey === "mega" ? "ss" : "normal",
         skillType,
-        damage: unit.attackPower * dmgMult * weatherDmgMult,
+        damage: unit.attackPower * dmgMult * weatherDmgMult * boostMult,
         blastRadius: unit.blastRadius * radiusMult,
         pierceShield: Boolean(extra.pierceShield),
         color: customColor,
@@ -1362,13 +1551,28 @@ class ChibiGunboundApp {
       this.addFloatingText(ix, iy - 42, "☄️ METEOR BARRAGE!", "#fb923c", 20);
     }
 
+    // 3.5 ถ้ายิงโดนกล่องไอเทมช่วยเหลือ (Supply Drop) ผู้ยิงได้รับของทันที!
+    for (let c = this.supplyDrops.length - 1; c >= 0; c--) {
+      const crate = this.supplyDrops[c];
+      if (Math.hypot(ix - crate.x, iy - (crate.y - 12)) <= p.blastRadius + 28) {
+        this.supplyDrops.splice(c, 1);
+        if (shooter) {
+          this.currentShotHitAny = true;
+          this.collectSupplyCrate(shooter, crate);
+        }
+      }
+    }
+
     // 4. ดาเมจและสถานะพิเศษ
-    const hitRadius = p.blastRadius + 30;
+    const hitRadius = p.blastRadius + 34;
     for (const target of this.units) {
       if (!target.alive) continue;
-      const dist = Math.hypot(target.x - ix, target.y - 24 - iy);
+      const dist = Math.hypot(target.x - ix, target.y - 26 - iy);
       if (dist <= hitRadius) {
-        const falloff = Math.max(0.32, 1 - dist / (hitRadius * 1.15));
+        if (!shooter || target.team !== shooter.team) {
+          this.currentShotHitAny = true;
+        }
+        const falloff = Math.max(0.34, 1 - dist / (hitRadius * 1.15));
         let dmg = Math.round(p.damage * falloff);
 
         if (target.statuses.shieldTurns > 0) {
@@ -1428,6 +1632,14 @@ class ChibiGunboundApp {
     }
 
     if (shooter) shooter.statuses.lifestealActive = false;
+
+    // หากทีมใดทีมหนึ่งตายหมดแล้ว ให้ตัดจบด่านทันที ไม่ต้องรอกระสุนลูกอื่นตกค้างจนรู้สึกเหมือนค้าง!
+    const team0Alive = this.units.some((u) => u.team === 0 && u.alive);
+    const team1Alive = this.units.some((u) => u.team === 1 && u.alive);
+    if (!team0Alive || !team1Alive) {
+      this.projectiles = [];
+      this.checkVictoryCondition();
+    }
   }
 
   spawnExplosionVFX(x, y, radius, mainColor = "#fb923c") {
@@ -1499,8 +1711,11 @@ class ChibiGunboundApp {
     return false;
   }
 
-  async finishBattle(playerWon, winnerTeam = 0) {
+  finishBattle(playerWon, winnerTeam = 0) {
+    if (this.phase === "ended") return;
     this.phase = "ended";
+    this.projectiles = [];
+    this.isCharging = false;
     const modal = document.getElementById("battle-result-modal");
     const title = document.getElementById("result-title");
     const desc = document.getElementById("result-desc");
@@ -1597,12 +1812,6 @@ class ChibiGunboundApp {
     const nextWind = this.randomWind();
     this.turnNumber++;
 
-    // ยกระดับน้ำท่วม / ลาวา / บึงกรด ขึ้นทุกเทิร์นเพื่อให้เกมบีบพื้นที่และจบไวขึ้น!
-    const riseAmount = this.turnNumber >= 6 ? 24 : 17;
-    this.hazardTargetY = Math.max(295, this.hazardTargetY - riseAmount);
-    const hz = this.getActiveHazard();
-    this.showToast(`${hz.icon} ระวัง! ${hz.name}กำลังเพิ่มระดับสูงขึ้น!`);
-
     if (this.mode === "multiplayer") {
       if (prev && prev.id === this.mp.playerId) {
         const team0Alive = this.units.some((u) => u.team === 0 && u.alive);
@@ -1613,7 +1822,7 @@ class ChibiGunboundApp {
           craters: this.terrain.craters,
           nextTurnIndex: nextIndex,
           nextWind,
-          hazardTargetY: this.hazardTargetY,
+          hazardTargetY: Math.round(this.hazardY),
           winnerTeam
         });
       }
@@ -1654,11 +1863,28 @@ class ChibiGunboundApp {
       this.shakeAmount = Math.max(0, this.shakeAmount - dt * 36);
     }
 
-    // ค่อยๆ เลื่อนระดับน้ำท่วม / ลาวาขึ้นอย่างนุ่มนวล
-    if (Math.abs(this.hazardTargetY - this.hazardY) > 0.2) {
-      this.hazardY += (this.hazardTargetY - this.hazardY) * Math.min(1, dt * 3.0);
+    // ระบบน้ำ/ลาวาค่อยๆ สูงขึ้นอย่างต่อเนื่องโดยใช้เวลา ~3 นาที (180 วินาที) จึงจะท่วมถึงพื้นที่หลัก!
+    const HAZARD_START_Y = WORLD_HEIGHT - 10; // 550 (ขอบล่างสุด)
+    const HAZARD_MAX_Y = 342; // ท่วมแอ่งซ้าย-ขวาเมื่อครบ 3 นาที (เหลือยอดเนินกลาง)
+    const HAZARD_DURATION_SEC = 180; // 3 นาทีเต็ม
+    if (this.phase !== "ended") {
+      this.battleElapsed += dt;
+    }
+    const floodProgress = Math.min(1, this.battleElapsed / HAZARD_DURATION_SEC);
+    const computedHazardY = HAZARD_START_Y - floodProgress * (HAZARD_START_Y - HAZARD_MAX_Y);
+    if (this.mode === "multiplayer" && !this.mp.isHost) {
+      this.hazardY = Math.min(computedHazardY, this.hazardTargetY);
+    } else {
+      this.hazardY = computedHazardY;
     }
     const hazard = this.getActiveHazard();
+    if (!this.hazardWarned60 && this.battleElapsed >= 60) {
+      this.hazardWarned60 = true;
+      this.showToast(`${hazard.icon} ผ่านไป 1 นาที: ${hazard.name}เริ่มเอ่อขึ้นมาที่ตีนเขาแล้ว!`);
+    } else if (!this.hazardWarned120 && this.battleElapsed >= 120) {
+      this.hazardWarned120 = true;
+      this.showToast(`${hazard.icon} เหลืออีก 1 นาทีก่อน${hazard.name}จะท่วมหุบเขา! รีบเผด็จศึก!`);
+    }
 
     // 1. Gravity settling on destructible terrain + จมน้ำ/ลาวา K.O.
     for (const u of this.units) {
@@ -1704,6 +1930,41 @@ class ChibiGunboundApp {
           hazard.crestColor,
           23
         );
+        this.projectiles = [];
+        this.checkVictoryCondition();
+      }
+    }
+
+    // 1.5 อัปเดตกล่องของดรอปร่มชูชีพ (Supply Drops) และการเดินชนเพื่อเก็บของ
+    for (let c = this.supplyDrops.length - 1; c >= 0; c--) {
+      const crate = this.supplyDrops[c];
+      if (!this.terrain.isSolid(crate.x, crate.y + 1)) {
+        crate.landed = false;
+        crate.y += (crate.vy || 68) * dt;
+        if (this.terrain.isSolid(crate.x, crate.y)) {
+          while (this.terrain.isSolid(crate.x, crate.y - 1) && crate.y > 0) {
+            crate.y -= 1;
+          }
+          crate.landed = true;
+        }
+      } else {
+        crate.landed = true;
+      }
+
+      // จมน้ำ/ลาวาหายไป
+      if (crate.y >= this.hazardY + 12 || crate.y > WORLD_HEIGHT + 20) {
+        this.supplyDrops.splice(c, 1);
+        continue;
+      }
+
+      // ตัวละครเดินเข้าไปเก็บกล่อง
+      for (const u of this.units) {
+        if (!u.alive) continue;
+        if (Math.hypot(u.x - crate.x, (u.y - 18) - (crate.y - 12)) < 40) {
+          this.supplyDrops.splice(c, 1);
+          this.collectSupplyCrate(u, crate);
+          break;
+        }
       }
     }
 
@@ -1799,6 +2060,16 @@ class ChibiGunboundApp {
           }
         }
 
+        // ตรวจการชนกล่องไอเทมกลางอากาศ/บนพื้น
+        if (!hit && p.age > 0.06) {
+          for (const crate of this.supplyDrops) {
+            if (Math.hypot(p.x - crate.x, p.y - (crate.y - 13)) < 22) {
+              hit = true;
+              break;
+            }
+          }
+        }
+
         if (!hit && p.y >= 0 && this.terrain.isSolid(p.x, p.y)) {
           hit = true;
         }
@@ -1817,8 +2088,18 @@ class ChibiGunboundApp {
     }
 
     if (this.phase === "firing" && this.projectiles.length === 0) {
-      this.phase = "resolving";
-      this.pendingResolveTimer = 0.85;
+      // ถ้ายิงพลาดไม่โดนศัตรูและไม่ได้เก็บกล่อง -> ส่งเสียงตดสุดฮา ปู๊ดดดด~💨!
+      if (!this.currentShotHitAny && !this.checkVictoryCondition()) {
+        this.sfx.playFart();
+        const shooter = this.units.find((u) => u.id === this.lastShooterId);
+        if (shooter && shooter.alive) {
+          this.addFloatingText(shooter.x, shooter.y - 88, "💨 ปู๊ดดด~ ยิงว่าว!", "#a3e635", 20);
+        }
+      }
+      if (this.phase !== "ended") {
+        this.phase = "resolving";
+        this.pendingResolveTimer = 0.22; // สลับเทิร์น/จบด่านไวทันใจ ไม่หน่วงค้าง!
+      }
     } else if (this.phase === "resolving") {
       this.pendingResolveTimer -= dt;
       if (this.pendingResolveTimer <= 0) {
@@ -1879,6 +2160,7 @@ class ChibiGunboundApp {
       weather: this.getActiveWeather(),
       hazard: this.getActiveHazard(),
       hazardY: this.hazardY,
+      supplyDrops: this.supplyDrops,
       units: this.units,
       activeUnitId: active?.id,
       projectiles: this.projectiles,
@@ -1959,7 +2241,8 @@ class ChibiGunboundApp {
       const th = this.getActiveTheme();
       const wt = this.getActiveWeather();
       const hz = this.getActiveHazard();
-      envPill.textContent = `${th.icon} ${th.name} • ${wt.name} • ${hz.icon} ${hz.name}ขึ้นทุกเทิร์น`;
+      const floodPct = Math.min(100, Math.round((this.battleElapsed / 180) * 100));
+      envPill.textContent = `${th.icon} ${th.name} • ${wt.name} • ${hz.icon} ${hz.name} ${floodPct}%`;
     }
 
     // 3. Bottom-Left Fuel + Angle + Cleanse
@@ -2141,18 +2424,15 @@ class ChibiGunboundApp {
       fireBtn.addEventListener("pointercancel", releaseCharge);
     }
 
-    // 5. Direct Canvas Drag Aiming (พิกัดตรงกับ object-fit: contain ทุกสัดส่วนหน้าจอ)
+    // 5. Direct Canvas Drag Aiming (พิกัดตรงกับ Native Aspect Camera เต็มจอ 100%)
     const updateAimFromClientPoint = (clientX, clientY) => {
       const active = this.getActiveUnit();
       if (!active || !active.isLocalControl || this.phase !== "aim" || active.statuses.stunTurns > 0) return;
       const rect = this.canvas.getBoundingClientRect();
-      const scale = Math.min(rect.width / WORLD_WIDTH, rect.height / WORLD_HEIGHT);
-      const dispW = WORLD_WIDTH * scale;
-      const dispH = WORLD_HEIGHT * scale;
-      const offsetX = (rect.width - dispW) / 2;
-      const offsetY = (rect.height - dispH) / 2;
-      const wx = (clientX - rect.left - offsetX) / scale;
-      const wy = (clientY - rect.top - offsetY) / scale;
+      if (rect.width <= 0) return;
+      const scale = rect.width / WORLD_WIDTH;
+      const wx = (clientX - rect.left) / scale;
+      const wy = (clientY - rect.top) / scale + (this.renderer.cameraTopY || 0);
 
       const dx = wx - active.x;
       const dy = active.y - 24 - wy;

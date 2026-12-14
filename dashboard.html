@@ -9,31 +9,19 @@
 <body>
   <div id="dash-toast" class="dash-toast hidden"></div>
 
-  <!-- Firebase Auth Login Gate -->
+  <!-- Password-Only Admin Gate (รหัสผ่าน 12345) -->
   <section id="auth-gate" class="auth-gate">
     <div class="auth-card">
       <h1>⚙️ Chibi Gunbound Dashboard</h1>
-      <p class="muted">เข้าสู่ระบบด้วย Firebase Authentication (Email/Password) เพื่อจัดการข้อมูล <code>game_data/players</code> และ <code>game_data/monsters</code></p>
-
-      <div id="auth-mode-notice" class="notice-box"></div>
+      <p class="muted">ใส่รหัสผ่านแอดมินเพื่อจัดการตัวละคร ยานจิบิ และบอส (<code>game_data/players</code> &amp; <code>game_data/monsters</code>)</p>
 
       <form id="login-form" class="auth-form">
         <label>
-          อีเมลแอดมิน (Email)
-          <input id="login-email" type="email" required placeholder="admin@example.com" />
+          รหัสผ่านแอดมิน (Password)
+          <input id="login-password" type="password" required placeholder="กรอกรหัสผ่าน..." autocomplete="off" />
         </label>
-        <label>
-          รหัสผ่าน (Password)
-          <input id="login-password" type="password" required placeholder="••••••••" />
-        </label>
-        <button type="submit" class="btn btn-primary">🔐 เข้าสู่ระบบ Firebase</button>
+        <button type="submit" class="btn btn-primary">🔐 เข้าสู่ระบบแอดมิน</button>
       </form>
-
-      <div id="local-demo-wrap" class="local-demo-wrap hidden">
-        <button id="btn-enter-local-demo" type="button" class="btn btn-gold">
-          🧪 ทดสอบ Dashboard โหมด Local (ยังไม่ใส่ firebaseConfig)
-        </button>
-      </div>
 
       <a href="index.html" class="back-link">← กลับหน้าเกมหลัก</a>
     </div>

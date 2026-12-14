@@ -1,18 +1,8 @@
 {
   "rules": {
     "game_data": {
-      "players": {
-        ".read": true,
-        ".write": "auth != null"
-      },
-      "monsters": {
-        ".read": true,
-        ".write": "auth != null"
-      },
-      "leaderboard": {
-        ".read": true,
-        ".write": true
-      }
+      ".read": true,
+      ".write": true
     },
     "rooms": {
       ".read": true,
