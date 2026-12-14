@@ -62,7 +62,7 @@
 
         <div class="pilot-actions">
           <button id="btn-open-head-studio" type="button" class="btn btn-accent">
-            📸 ถ่าย / ตัดหัวคนจริง &amp; My Heads Gallery
+            📁 อัปโหลดรูปหน้าตัวละคร
           </button>
           <button id="btn-promote-class" type="button" class="btn btn-gold hidden">
             ✨ อัปคลาสยานขั้นสูง!
@@ -188,9 +188,9 @@
         </div>
 
         <div class="quick-icon-bar">
-          <button id="btn-fullscreen-hud" type="button" class="icon-sq-btn" title="เต็มจอ">⛶</button>
           <button id="btn-toggle-sound" type="button" class="icon-sq-btn" title="เปิด/ปิดเสียง">🔊</button>
-          <button id="btn-exit-battle" type="button" class="icon-sq-btn" title="ออกจากสนามรบ">✕</button>
+          <button id="btn-fullscreen-hud" type="button" class="icon-sq-btn" title="สลับเต็มจอ">⛶</button>
+          <button id="btn-exit-battle" type="button" class="top-exit-btn" title="ออกจากสนามรบ">✕ ออก</button>
         </div>
       </div>
     </div>
@@ -288,78 +288,48 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- HEAD STUDIO & MY HEADS GALLERY MODAL -->
+  <!-- SINGLE HEAD UPLOAD MODAL (เฉพาะอัปโหลดรูปหัวเดียว ตัดคลังหัวออกให้ใช้งานง่ายสุด!) -->
   <!-- ===================================================================== -->
   <div id="head-studio-modal" class="modal-backdrop hidden">
-    <div class="modal-card studio-modal">
+    <div class="modal-card studio-modal-single">
       <div class="modal-header">
-        <h2>📸 Head Studio — ตัดหัวคนจริง &amp; My Heads Gallery</h2>
+        <h2>📁 อัปโหลดรูปหน้าตัวละคร</h2>
         <button id="btn-close-studio" type="button" class="btn btn-outline btn-sm">✕ ปิด</button>
       </div>
 
-      <div id="studio-status" class="studio-status">ถ่ายรูปหรืออัปโหลดภาพใบหน้า เพื่อลบพื้นหลังเป็น 256×256 PNG โปร่งใส</div>
+      <div id="studio-status" class="studio-status">เลือกรูปใบหน้าของคุณ เพื่อตัดพื้นหลังและใช้เป็นหัวตัวละคร</div>
 
-      <div class="studio-body">
-        <div class="studio-editor-col">
-          <div class="studio-source-row">
-            <label class="btn btn-primary btn-sm file-label">
-              📁 อัปโหลดรูป
-              <input id="studio-file-input" type="file" accept="image/*" hidden />
-            </label>
-            <button id="btn-studio-camera" type="button" class="btn btn-accent btn-sm">📷 เปิดกล้องถ่ายรูป</button>
-          </div>
+      <div class="studio-single-col">
+        <label class="btn btn-primary file-label" style="width:100%;">
+          📁 เลือกรูปภาพจากเครื่อง
+          <input id="studio-file-input" type="file" accept="image/*" hidden />
+        </label>
 
-          <div id="studio-camera-box" class="camera-box hidden">
-            <video id="studio-video" playsinline muted></video>
-            <button id="btn-studio-snap" type="button" class="btn btn-gold btn-sm">📸 แชะ! ใช้ภาพนี้</button>
-          </div>
-
-          <div class="editor-canvas-wrap">
-            <canvas id="head-editor-canvas" width="256" height="256"></canvas>
-          </div>
-
-          <div class="studio-toolbar">
-            <button id="btn-auto-bg-ai" type="button" class="btn btn-gold btn-sm">✨ ลบพื้นหลัง AI</button>
-            <button id="btn-auto-bg-fast" type="button" class="btn btn-primary btn-sm">⚡ ตัดพื้นหลังด่วน</button>
-            <button id="btn-studio-circle" type="button" class="btn btn-outline btn-sm">⭕ ครอปวงรี</button>
-          </div>
-
-          <div class="studio-toolbar">
-            <button type="button" class="tool-btn active" data-studio-tool="erase">🧽 ยางลบ</button>
-            <button type="button" class="tool-btn" data-studio-tool="restore">🖌️ กู้คืน</button>
-            <button type="button" class="tool-btn" data-studio-tool="move">✋ เลื่อน/ครอป</button>
-            <button id="btn-studio-undo" type="button" class="tool-btn">↩ Undo</button>
-            <button id="btn-studio-redo" type="button" class="tool-btn">↪ Redo</button>
-          </div>
-
-          <div class="studio-sliders">
-            <label>ซูม: <input id="studio-zoom" type="range" min="0.4" max="2.5" step="0.02" value="1" /></label>
-            <label>ขนาดแปรง (<span id="studio-brush-val">22px</span>): <input id="studio-brush" type="range" min="6" max="54" value="22" /></label>
-            <label>ความไวตัดฉาก (<span id="studio-tol-val">38</span>): <input id="studio-tolerance" type="range" min="10" max="95" value="38" /></label>
-          </div>
-
-          <div class="studio-save-row">
-            <input id="studio-head-name" type="text" placeholder="ตั้งชื่อหัว เช่น หน้ายิ้ม / หน้าโหด" class="input-field" />
-            <button id="btn-studio-save" type="button" class="btn btn-accent">💾 บันทึก 256×256 PNG</button>
-          </div>
+        <div class="editor-canvas-wrap">
+          <canvas id="head-editor-canvas" width="256" height="256"></canvas>
         </div>
 
-        <div class="studio-gallery-col">
-          <div class="sub-heading">Dynamic Reaction Heads (สลับสีหน้าอัตโนมัติในเกม)</div>
-          <div id="reaction-slots-preview" class="reaction-slots-preview"></div>
-
-          <div class="slot-target-bar">
-            <span>คลิกเลือกช่องที่จะกำหนด:</span>
-            <button type="button" class="slot-pill active" data-reaction-slot="all">ใช้ทุกสถานะ</button>
-            <button type="button" class="slot-pill" data-reaction-slot="idle">Idle</button>
-            <button type="button" class="slot-pill" data-reaction-slot="charging">Charge</button>
-            <button type="button" class="slot-pill" data-reaction-slot="hurt">Hurt</button>
-            <button type="button" class="slot-pill" data-reaction-slot="low_hp">Low HP</button>
-          </div>
-
-          <div class="sub-heading">My Heads Gallery (บันทึกใน localStorage)</div>
-          <div id="my-heads-gallery" class="my-heads-gallery"></div>
+        <div class="studio-toolbar" style="justify-content:center;">
+          <button id="btn-auto-bg-ai" type="button" class="btn btn-gold btn-sm">✨ ลบพื้นหลัง AI</button>
+          <button id="btn-auto-bg-fast" type="button" class="btn btn-primary btn-sm">⚡ ตัดพื้นหลังด่วน</button>
+          <button id="btn-studio-circle" type="button" class="btn btn-outline btn-sm">⭕ ครอปวงรี</button>
         </div>
+
+        <div class="studio-toolbar" style="justify-content:center;">
+          <button type="button" class="tool-btn active" data-studio-tool="erase">🧽 ยางลบ</button>
+          <button type="button" class="tool-btn" data-studio-tool="restore">🖌️ กู้คืน</button>
+          <button type="button" class="tool-btn" data-studio-tool="move">✋ เลื่อน/ซูม</button>
+          <button id="btn-studio-undo" type="button" class="tool-btn">↩ ย้อนกลับ</button>
+        </div>
+
+        <div class="studio-sliders">
+          <label>ซูมรูป: <input id="studio-zoom" type="range" min="0.4" max="2.5" step="0.02" value="1" /></label>
+          <label>ขนาดแปรง (<span id="studio-brush-val">22px</span>): <input id="studio-brush" type="range" min="6" max="54" value="22" /></label>
+        </div>
+
+        <button id="btn-studio-save" type="button" class="btn btn-accent" style="width:100%;padding:12px;">
+          💾 บันทึกใช้รูปหัวนี้
+        </button>
       </div>
     </div>
   </div>
