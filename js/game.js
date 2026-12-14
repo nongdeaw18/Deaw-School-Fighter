@@ -46,6 +46,21 @@ class SoundFX {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.fartRawBytes = null;
+    this.fartAudioBuffer = null;
+    this.fartHtmlAudio = new Audio("./miss-fart.mp3");
+    this.fartHtmlAudio.preload = "auto";
+    this.preloadFartMp3();
+  }
+  async preloadFartMp3() {
+    try {
+      const res = await fetch("./miss-fart.mp3");
+      if (res.ok) {
+        this.fartRawBytes = await res.arrayBuffer();
+      }
+    } catch {
+      // fallback handled by HTMLAudioElement
+    }
   }
   ensure() {
     if (this.muted) return null;
@@ -55,6 +70,19 @@ class SoundFX {
     }
     if (this.ctx && this.ctx.state === "suspended") {
       this.ctx.resume().catch(() => {});
+    }
+    // Decode MP3 into WebAudio buffer once AudioContext is unlocked (plays reliably on mobile!)
+    if (this.ctx && this.fartRawBytes && !this.fartAudioBuffer && !this._decodingFart) {
+      this._decodingFart = true;
+      this.ctx
+        .decodeAudioData(this.fartRawBytes.slice(0))
+        .then((buf) => {
+          this.fartAudioBuffer = buf;
+        })
+        .catch(() => {})
+        .finally(() => {
+          this._decodingFart = false;
+        });
     }
     return this.ctx;
   }
@@ -123,61 +151,45 @@ class SoundFX {
     });
   }
   /**
-   * เสียงตดสุดฮาเมื่อยิงพลาดเป้า (ปู๊ดดดด~💨)
+   * เล่นไฟล์เสียงที่ผู้ใช้อัปโหลดมา (miss-fart.mp3) เมื่อยิงพลาดเป้า!
    */
   playFart() {
+    if (this.muted) return;
     const ctx = this.ensure();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const dur = 0.52;
-
-    // 1. Bass sawtooth rasp sweeping down
-    const osc = ctx.createOscillator();
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(132, now);
-    osc.frequency.exponentialRampToValueAtTime(64, now + 0.22);
-    osc.frequency.exponentialRampToValueAtTime(43, now + dur);
-
-    // 2. Flutter LFO (สร้างจังหวะสั่นพร่า ปู๊ด-ปู๊ด-ปู๊ด)
-    const lfo = ctx.createOscillator();
-    const lfoGain = ctx.createGain();
-    lfo.type = "square";
-    lfo.frequency.setValueAtTime(25, now);
-    lfo.frequency.linearRampToValueAtTime(16, now + dur);
-    lfoGain.gain.setValueAtTime(24, now);
-    lfo.connect(lfoGain).connect(osc.frequency);
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.setValueAtTime(340, now);
-    filter.Q.value = 4.5;
-
-    const master = ctx.createGain();
-    master.gain.setValueAtTime(0.01, now);
-    master.gain.linearRampToValueAtTime(0.45, now + 0.04);
-    master.gain.setValueAtTime(0.42, now + 0.26);
-    master.gain.exponentialRampToValueAtTime(0.001, now + dur);
-
-    // 3. เสียงลมแทรกเบาๆ ให้สมจริง
-    const nBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
-    const nd = nBuf.getChannelData(0);
-    for (let i = 0; i < nd.length; i++) {
-      nd[i] = (Math.random() * 2 - 1) * 0.35;
+    if (ctx && this.fartAudioBuffer) {
+      const src = ctx.createBufferSource();
+      const gain = ctx.createGain();
+      src.buffer = this.fartAudioBuffer;
+      gain.gain.setValueAtTime(0.95, ctx.currentTime);
+      src.connect(gain).connect(ctx.destination);
+      src.start(0);
+      return;
     }
-    const noise = ctx.createBufferSource();
-    noise.buffer = nBuf;
-    const nFilter = ctx.createBiquadFilter();
-    nFilter.type = "bandpass";
-    nFilter.frequency.value = 210;
-
-    osc.connect(filter).connect(master).connect(ctx.destination);
-    noise.connect(nFilter).connect(master);
-
-    lfo.start(now);
-    osc.start(now);
-    noise.start(now);
-    lfo.stop(now + dur);
-    osc.stop(now + dur);
+    if (ctx && this.fartRawBytes) {
+      ctx
+        .decodeAudioData(this.fartRawBytes.slice(0))
+        .then((buf) => {
+          this.fartAudioBuffer = buf;
+          const src = ctx.createBufferSource();
+          const gain = ctx.createGain();
+          src.buffer = buf;
+          gain.gain.setValueAtTime(0.95, ctx.currentTime);
+          src.connect(gain).connect(ctx.destination);
+          src.start(0);
+        })
+        .catch(() => this.playHtmlFartFallback());
+      return;
+    }
+    this.playHtmlFartFallback();
+  }
+  playHtmlFartFallback() {
+    try {
+      this.fartHtmlAudio.currentTime = 0;
+      this.fartHtmlAudio.volume = 0.95;
+      this.fartHtmlAudio.play().catch(() => {});
+    } catch {
+      // ignore
+    }
   }
 }
 
