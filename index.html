@@ -100,13 +100,12 @@
             </div>
           </div>
 
-          <!-- Background & Weather Selector -->
-          <div class="env-selector-section">
-            <div class="sub-heading">🌌 เลือกฉากพื้นหลัง (Background Theme)</div>
-            <div id="lobby-theme-grid" class="env-chip-grid"></div>
-
-            <div class="sub-heading">🌦️ เลือกสภาพภูมิอากาศ (Weather &amp; Physics)</div>
-            <div id="lobby-weather-grid" class="env-chip-grid"></div>
+          <!-- Random Weather & Rising Hazard Feature Card -->
+          <div class="random-env-info-box">
+            <div class="random-env-badge">🎲 ระบบสุ่มสนามรบ &amp; ภัยพิบัติอัตโนมัติ</div>
+            <p class="muted-msg">
+              ทุกแมตช์จะสุ่ม <strong>ฉากพื้นหลัง</strong> และ <strong>สภาพภูมิอากาศ</strong> (พายุฝน, หิมะเยือกแข็ง, เถ้าภูเขาไฟ, จันทรุปราคา ฯลฯ) พร้อมระบบ <strong>น้ำท่วม / ลาวาหลอมเหลวหนีตาย</strong> ที่สูงขึ้นทุกเทิร์นเพื่อบีบพื้นที่ให้เกมจบไวและเร้าใจ!
+            </p>
           </div>
         </div>
 
@@ -159,10 +158,10 @@
 
     <!-- TOP FLOATING HUD -->
     <div class="hud-top-overlay">
-      <!-- Top-Left: TEAM ALPHA Card -->
+      <!-- Top-Left: TEAM ALPHA Card (พร้อม Live Canvas Portrait แสดงหัวโน/หัวปูด/ตาเข/ตาบวม!) -->
       <div class="team-hud-card team-alpha-card">
         <div class="team-avatar-box alpha-border">
-          <img id="hud-alpha-avatar" src="" alt="Team Alpha" />
+          <canvas id="hud-alpha-portrait" width="96" height="96"></canvas>
         </div>
         <div class="team-card-body">
           <div class="team-card-row">
@@ -176,7 +175,7 @@
         </div>
       </div>
 
-      <!-- Top-Center: Turn + Wind + Timer + Environment/Weather Pill -->
+      <!-- Top-Center: Turn + Wind + Timer + Random Environment/Hazard Info -->
       <div class="center-turn-card">
         <div id="hud-turn-title" class="turn-headline">เทิร์น #1: Commander (ALPHA)</div>
         <div class="wind-timer-row">
@@ -187,9 +186,9 @@
           <span class="timer-icon">⏱</span>
           <strong id="hud-timer-text" class="timer-val">20</strong>
         </div>
-        <button id="btn-env-pill" type="button" class="env-banner-pill" title="คลิกเพื่อเปลี่ยนฉากพื้นหลังและสภาพภูมิอากาศ">
+        <div id="hud-env-pill" class="env-banner-pill">
           🌙 ซากวิหารจันทรุปราคาสีเลือด • แรงโน้มถ่วงหนัก +25%
-        </button>
+        </div>
       </div>
 
       <!-- Top-Right: TEAM BETA Card + Quick Icon Buttons -->
@@ -206,14 +205,13 @@
             <div id="hud-beta-roster" class="team-roster-line">• CyberBot (1000)</div>
           </div>
           <div class="team-avatar-box beta-border">
-            <img id="hud-beta-avatar" src="" alt="Team Beta" />
+            <canvas id="hud-beta-portrait" width="96" height="96"></canvas>
           </div>
         </div>
 
         <div class="quick-icon-bar">
           <button id="btn-fullscreen-hud" type="button" class="icon-sq-btn" title="เต็มจอ">⛶</button>
           <button id="btn-toggle-sound" type="button" class="icon-sq-btn" title="เปิด/ปิดเสียง">🔊</button>
-          <button id="btn-open-env-modal" type="button" class="icon-sq-btn" title="เปลี่ยนพื้นหลัง & สภาพอากาศ">⚙️</button>
           <button id="btn-exit-battle" type="button" class="icon-sq-btn" title="ออกจากสนามรบ">✕</button>
         </div>
       </div>
@@ -291,30 +289,6 @@
             <small id="fire-btn-sub" class="fire-sub">กดค้างชาร์จ</small>
           </div>
         </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ===================================================================== -->
-  <!-- IN-GAME ENVIRONMENT & WEATHER SWITCHER MODAL (เปลี่ยนพื้นหลัง/อากาศสดๆ ได้เลย) -->
-  <!-- ===================================================================== -->
-  <div id="env-settings-modal" class="modal-backdrop hidden">
-    <div class="modal-card env-modal">
-      <div class="modal-header">
-        <h2>🌌 เปลี่ยนฉากพื้นหลัง &amp; สภาพภูมิอากาศ</h2>
-        <button id="btn-close-env-modal" type="button" class="btn btn-outline btn-sm">✕ ปิด</button>
-      </div>
-      <p class="muted-msg">เลือกเปลี่ยนบรรยากาศฉากและฟิสิกส์สภาพภูมิอากาศได้ทันที (หลุมระเบิดบนพื้นยังคงอยู่ครบ!)</p>
-
-      <div class="sub-heading">ฉากพื้นหลัง (Background Biome)</div>
-      <div id="modal-theme-grid" class="env-chip-grid"></div>
-
-      <div class="sub-heading">สภาพภูมิอากาศ (Weather &amp; Gravity/Wind Effect)</div>
-      <div id="modal-weather-grid" class="env-chip-grid"></div>
-
-      <div class="env-modal-footer">
-        <button id="btn-random-env" type="button" class="btn btn-gold btn-sm">🎲 สุ่มฉาก + สภาพอากาศ</button>
-        <button id="btn-apply-env-close" type="button" class="btn btn-primary btn-sm">✅ ตกลง</button>
       </div>
     </div>
   </div>

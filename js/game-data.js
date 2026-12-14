@@ -225,6 +225,76 @@ export const WEATHER_TYPES = [
   }
 ];
 
+/**
+ * คืนค่ารูปแบบภัยพิบัติพื้นล่างที่ค่อยๆ สูงขึ้นทุกเทิร์น (น้ำท่วม / ลาวา / น้ำกรด / น้ำแข็ง / พลาสม่า)
+ * สัมพันธ์กับฉากและสภาพภูมิอากาศที่สุ่มได้ เพื่อให้เกมบีบพื้นที่และจบไวขึ้นอย่างเร้าใจ!
+ */
+export function getHazardProfile(themeId, weatherId) {
+  if (weatherId === "heatwave" || themeId === "volcano" || themeId === "desert") {
+    return {
+      type: "lava",
+      name: "ลาวาหลอมเหลว",
+      icon: "🌋",
+      topColor: "rgba(251, 146, 60, 0.92)",
+      deepColor: "rgba(153, 27, 27, 0.96)",
+      crestColor: "#fde047",
+      glowColor: "rgba(249, 115, 22, 0.75)",
+      bubbleColor: "#fef08a",
+      koText: "🌋 ตกลาวาหลอมละลาย K.O.!"
+    };
+  }
+  if (weatherId === "blizzard" || themeId === "glacier") {
+    return {
+      type: "ice_sea",
+      name: "ทะเลน้ำแข็งเยือกแข็ง",
+      icon: "🧊",
+      topColor: "rgba(56, 189, 248, 0.84)",
+      deepColor: "rgba(12, 74, 110, 0.95)",
+      crestColor: "#e0f2fe",
+      glowColor: "rgba(103, 232, 249, 0.7)",
+      bubbleColor: "#bae6fd",
+      koText: "🧊 จมน้ำแข็งเยือกแข็ง K.O.!"
+    };
+  }
+  if (themeId === "forest") {
+    return {
+      type: "acid",
+      name: "บึงกรดมรกต",
+      icon: "🧪",
+      topColor: "rgba(74, 222, 128, 0.85)",
+      deepColor: "rgba(6, 78, 59, 0.95)",
+      crestColor: "#bef264",
+      glowColor: "rgba(74, 222, 128, 0.7)",
+      bubbleColor: "#d9f99d",
+      koText: "🧪 จมบึงกรดพิษ K.O.!"
+    };
+  }
+  if (weatherId === "heavy_gravity" || themeId === "eclipse") {
+    return {
+      type: "void_plasma",
+      name: "ทะเลพลาสม่าสีเลือด",
+      icon: "🩸",
+      topColor: "rgba(244, 63, 94, 0.86)",
+      deepColor: "rgba(76, 5, 25, 0.96)",
+      crestColor: "#fda4af",
+      glowColor: "rgba(255, 71, 126, 0.75)",
+      bubbleColor: "#fecdd3",
+      koText: "🩸 จมพลาสม่ามืด K.O.!"
+    };
+  }
+  return {
+    type: "storm_water",
+    name: "น้ำท่วมพายุคลั่ง",
+    icon: "🌊",
+    topColor: "rgba(14, 165, 233, 0.84)",
+    deepColor: "rgba(15, 23, 42, 0.95)",
+    crestColor: "#bae6fd",
+    glowColor: "rgba(56, 189, 248, 0.65)",
+    bubbleColor: "#e0f2fe",
+    koText: "🌊 จมน้ำพายุ K.O.!"
+  };
+}
+
 // =========================================================================
 // Procedural Chibi Vehicle/Body & Default Face SVG Data URLs
 // ช่วยให้ตัวละคร/ยานพาหนะจิบิและบอสแสดงผลได้สวยงามทันทีโดยไม่ติดลิงก์เสีย

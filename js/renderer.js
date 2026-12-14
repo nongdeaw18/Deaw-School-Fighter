@@ -76,7 +76,9 @@ export function drawLayeredChibi(
     scale = 0.88,
     time = 0,
     statuses = {},
-    team = 0
+    team = 0,
+    hitCount = 0,
+    hurtTimer = 0
   }
 ) {
   const bob = Math.sin(time * 4.2 + x * 0.05) * 1.4;
@@ -172,7 +174,7 @@ export function drawLayeredChibi(
       ctx.fill();
     }
 
-    // Dynamic Reaction Overlays
+    // Dynamic Reaction Overlays + หัวโนปูดบนตัวจิบิในสนามเมื่อโดนยิง
     if (reaction === "charging") {
       ctx.strokeStyle = "rgba(250, 204, 21, 0.9)";
       ctx.lineWidth = 2.5;
@@ -189,6 +191,27 @@ export function drawLayeredChibi(
       ctx.beginPath();
       ctx.arc(headBaseSize * 0.36, -headBaseSize * 0.28, 4.5, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    if (hitCount >= 1 || hurtTimer > 0) {
+      const throb = 1 + Math.sin(time * 16) * 0.12;
+      ctx.save();
+      ctx.translate(headBaseSize * 0.16, -headBaseSize * 0.5);
+      ctx.scale(throb, throb);
+      ctx.fillStyle = "#fb7185";
+      ctx.strokeStyle = "#881337";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 6.5, 8.5, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      if (hitCount >= 2) {
+        ctx.beginPath();
+        ctx.ellipse(1, -8, 4.5, 5.5, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     ctx.restore();
@@ -247,6 +270,222 @@ export function drawLayeredChibi(
   ctx.restore();
 }
 
+/**
+ * วาดกรอบรูปโปรไฟล์ด้านบน (TEAM ALPHA / TEAM BETA) พร้อมเอฟเฟกต์การ์ตูนสุดฮาเมื่อโดนโจมตี:
+ * - หัวโน / หัวปูด (ก้อนปูดสีชมพูแดงเต้นตุบๆ + ปูดซ้อน 2 ชั้นเมื่อโดนหนัก!)
+ * - ตาบวม (รอยช้ำม่วงคล้ำ + ถุงตาบวมตุ่ย)
+ * - ตาเข / ตาหมุน (ลูกตาเหล่เข้าหากัน + ดาวมึนหัว + พลาสเตอร์แปะแก้ม)
+ */
+export function renderPortraitDisplay(
+  canvas,
+  {
+    headUrl = "",
+    hp = 100,
+    maxHp = 100,
+    hitCount = 0,
+    hurtTimer = 0,
+    reaction = "idle",
+    time = 0
+  }
+) {
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const lostRatio = maxHp > 0 ? Math.max(0, 1 - hp / maxHp) : 0;
+  const isFreshHit = hurtTimer > 0;
+  const shakeX = isFreshHit ? Math.sin(time * 62) * 3.5 : 0;
+  const shakeY = isFreshHit ? Math.cos(time * 54) * 2.5 : 0;
+
+  ctx.save();
+  ctx.translate(shakeX, shakeY);
+
+  // พื้นหลังในกรอบรูป
+  const bg = ctx.createRadialGradient(w * 0.5, h * 0.5, 8, w * 0.5, h * 0.5, w * 0.65);
+  bg.addColorStop(0, isFreshHit ? "#7f1d1d" : "#1e293b");
+  bg.addColorStop(1, "#090d1a");
+  ctx.fillStyle = bg;
+  ctx.fillRect(-6, -6, w + 12, h + 12);
+
+  // รูปใบหน้าผู้เล่น/บอส (ย่อลงเล็กน้อยด้านบนเพื่อให้มีพื้นที่เห็น "หัวโนปูด" ชัดๆ!)
+  const headImg = getCachedImage(headUrl);
+  if (headImg) {
+    const drawPad = hitCount > 0 || isFreshHit ? 8 : 2;
+    ctx.drawImage(headImg, drawPad * 0.5, drawPad, w - drawPad, h - drawPad);
+  } else {
+    ctx.fillStyle = "#fed7aa";
+    ctx.beginPath();
+    ctx.arc(w * 0.5, h * 0.56, w * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // แสงกะพริบแดงตอนเพิ่งโดนระเบิดสดๆ
+  if (isFreshHit) {
+    ctx.fillStyle = `rgba(244, 63, 94, ${0.22 + 0.15 * Math.sin(time * 28)})`;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  const showSwollenEye = isFreshHit || hitCount >= 1 || lostRatio >= 0.12;
+  const showCrossEyes = isFreshHit || hitCount >= 2 || lostRatio >= 0.32;
+  const showHeadBump = isFreshHit || hitCount >= 1 || lostRatio >= 0.1;
+  const showDoubleBump = (isFreshHit && hitCount >= 2) || hitCount >= 2 || lostRatio >= 0.45;
+  const showBothSwollen = hitCount >= 3 || lostRatio >= 0.6;
+
+  // 1. ตาบวมช้ำ (Swollen Black-and-Blue Puffy Eye)
+  if (showSwollenEye) {
+    const drawBruise = (ex, ey) => {
+      ctx.save();
+      ctx.fillStyle = "rgba(88, 28, 135, 0.58)";
+      ctx.beginPath();
+      ctx.ellipse(ex, ey + 2, w * 0.145, h * 0.12, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+
+      // ถุงใต้ตาบวมตุ่ยสีชมพูม่วง
+      ctx.fillStyle = "rgba(190, 24, 93, 0.68)";
+      ctx.strokeStyle = "rgba(76, 5, 25, 0.8)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(ex, ey + h * 0.075, w * 0.12, h * 0.055, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    };
+    drawBruise(w * 0.35, h * 0.5);
+    if (showBothSwollen) {
+      drawBruise(w * 0.65, h * 0.5);
+    }
+  }
+
+  // 2. ตาเข / ตาเหล่หมุนติ้ว (Goofy Cross-Eyes)
+  if (showCrossEyes) {
+    const drawGoofyEye = (ex, ey, isLeft) => {
+      ctx.save();
+      // ตาขาวกลมโตโปนออกมา
+      ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(ex, ey, w * 0.105, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // ตาดำเหล่เข้าหาดั้งจมูก (ตาเข!) หรือหมุนควงสว่านตอนโดนยิงใหม่ๆ
+      let px = ex + (isLeft ? w * 0.048 : -w * 0.048);
+      let py = ey + (isLeft ? -h * 0.015 : h * 0.02);
+      if (isFreshHit) {
+        const spin = time * (isLeft ? 18 : -16);
+        px = ex + Math.cos(spin) * (w * 0.045);
+        py = ey + Math.sin(spin) * (h * 0.045);
+      }
+      ctx.fillStyle = "#0f172a";
+      ctx.beginPath();
+      ctx.arc(px, py, w * 0.042, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(px - 1.5, py - 1.5, w * 0.015, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    };
+
+    drawGoofyEye(w * 0.36, h * 0.49, true);
+    drawGoofyEye(w * 0.64, h * 0.49, false);
+  }
+
+  // 3. แก้มบวมป่อง + พลาสเตอร์แปะแผล
+  if (showSwollenEye) {
+    ctx.save();
+    // แก้มบวมแดง
+    ctx.fillStyle = "rgba(244, 63, 94, 0.52)";
+    ctx.beginPath();
+    ctx.arc(w * 0.72, h * 0.68, w * 0.095, 0, Math.PI * 2);
+    ctx.fill();
+
+    // พลาสเตอร์ไขว้ที่แก้มซ้าย
+    ctx.translate(w * 0.26, h * 0.69);
+    ctx.rotate(-0.3);
+    ctx.fillStyle = "#fef3c7";
+    ctx.strokeStyle = "#92400e";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-9, -3.5, 18, 7, 2.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 4. หัวโน / หัวปูดเต้นตุบๆ บนหัว (Throbbing Cartoon Goose-Egg Head Bump!)
+  if (showHeadBump) {
+    const throb = 1 + Math.sin(time * 16) * 0.1;
+    ctx.save();
+    ctx.translate(w * 0.63, h * 0.2);
+    ctx.rotate(0.22);
+    ctx.scale(throb, throb);
+
+    // ก้อนโนชั้นแรก
+    const bumpGrad = ctx.createRadialGradient(-2, -3, 2, 0, 0, w * 0.16);
+    bumpGrad.addColorStop(0, "#fda4af");
+    bumpGrad.addColorStop(0.6, "#f43f5e");
+    bumpGrad.addColorStop(1, "#9f1239");
+    ctx.fillStyle = bumpGrad;
+    ctx.strokeStyle = "#4c0519";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, w * 0.125, h * 0.145, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // ไฮไลต์เงาวาวบนหัวโน
+    ctx.fillStyle = "rgba(255, 255, 255, 0.6)";
+    ctx.beginPath();
+    ctx.ellipse(-3, -4, w * 0.038, h * 0.025, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ก้อนปูดซ้อนชั้นที่ 2 (หัวปูดสองชั้นสุดฮาเมื่อโดนหนัก!)
+    if (showDoubleBump) {
+      ctx.fillStyle = bumpGrad;
+      ctx.beginPath();
+      ctx.ellipse(2, -h * 0.13, w * 0.085, h * 0.1, -0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // ขีดเส้นปวดตุบๆ รอบหัวโน (💢)
+    ctx.strokeStyle = "#fef08a";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.14, -h * 0.08);
+    ctx.lineTo(w * 0.2, -h * 0.13);
+    ctx.moveTo(w * 0.15, 0);
+    ctx.lineTo(w * 0.22, -0.01);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 5. ดาวมึนหัวบินวนรอบหน้าผากเมื่อเลือดเหลือน้อยหรือเพิ่งโดนอัด
+  if (isFreshHit || lostRatio >= 0.55) {
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const ang = time * 5.5 + (i * Math.PI * 2) / 3;
+      const sx = w * 0.5 + Math.cos(ang) * (w * 0.32);
+      const sy = h * 0.2 + Math.sin(ang) * (h * 0.06);
+      ctx.fillStyle = "#fde047";
+      ctx.strokeStyle = "#713f12";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 export class GameRenderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -287,6 +526,8 @@ export class GameRenderer {
     const {
       terrain,
       weather,
+      hazard,
+      hazardY,
       units,
       activeUnitId,
       projectiles,
@@ -346,10 +587,17 @@ export class GameRenderer {
         scale: unit.tier === "boss" ? 1.02 : 0.88,
         time,
         statuses: unit.statuses,
-        team: unit.team
+        team: unit.team,
+        hitCount: unit.hitCount || 0,
+        hurtTimer: unit.hurtTimer || 0
       });
 
       this.drawCleanUnitTag(ctx, unit, isActive, time);
+    }
+
+    // 5.5 ระดับน้ำท่วม / ลาวาหลอมเหลว / บึงกรด / น้ำแข็ง ที่ค่อยๆ สูงขึ้นบีบเกมให้จบเร็ว!
+    if (hazard && typeof hazardY === "number" && hazardY < this.height) {
+      this.drawRisingHazard(ctx, hazard, hazardY, time);
     }
 
     // 6. กระสุน
@@ -559,6 +807,59 @@ export class GameRenderer {
       }
     }
 
+    ctx.restore();
+  }
+
+  /**
+   * วาดคลื่นน้ำท่วม / ลาวาเดือด / น้ำกรด / ทะเลน้ำแข็ง ด้านล่างฉากที่สูงขึ้นทุกเทิร์น
+   */
+  drawRisingHazard(ctx, hazard, hazardY, time) {
+    ctx.save();
+    const grad = ctx.createLinearGradient(0, hazardY - 8, 0, this.height);
+    grad.addColorStop(0, hazard.topColor);
+    grad.addColorStop(1, hazard.deepColor);
+
+    ctx.beginPath();
+    ctx.moveTo(0, this.height);
+    for (let x = 0; x <= this.width; x += 18) {
+      const wave =
+        Math.sin(x * 0.022 + time * 3.4) * 5.5 +
+        Math.cos(x * 0.048 - time * 2.3) * 3;
+      ctx.lineTo(x, hazardY + wave);
+    }
+    ctx.lineTo(this.width, this.height);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // เส้นสันคลื่นเรืองแสง
+    ctx.beginPath();
+    for (let x = 0; x <= this.width; x += 18) {
+      const wave =
+        Math.sin(x * 0.022 + time * 3.4) * 5.5 +
+        Math.cos(x * 0.048 - time * 2.3) * 3;
+      if (x === 0) ctx.moveTo(x, hazardY + wave);
+      else ctx.lineTo(x, hazardY + wave);
+    }
+    ctx.shadowColor = hazard.glowColor;
+    ctx.shadowBlur = 12;
+    ctx.strokeStyle = hazard.crestColor;
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // ฟองลาวาปุดๆ / ฟองคลื่น
+    ctx.fillStyle = hazard.bubbleColor;
+    for (let i = 0; i < 18; i++) {
+      const bx = ((i * 97 + time * (16 + (i % 4) * 8)) % this.width);
+      const depth = Math.max(8, this.height - hazardY);
+      const by = hazardY + 6 + ((i * 37 - time * 24) % depth + depth) % depth;
+      const br = 2 + (i % 3) * 1.5;
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
