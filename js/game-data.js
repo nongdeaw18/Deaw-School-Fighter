@@ -53,247 +53,56 @@ export const SKILLS_META = {
 
 export const MAP_THEMES = [
   {
-    id: "eclipse",
-    name: "ซากวิหารจันทรุปราคาสีเลือด",
-    icon: "🌙",
-    skyTop: "#150517",
-    skyBottom: "#360926",
-    ridgeFar: "#24081f",
-    ridgeNear: "#1b0618",
-    rimColor: "#ff477e",
-    rimGlow: "rgba(255, 71, 126, 0.7)",
-    midColor: "#1a1025",
-    deepColor: "#0d0814",
-    rockLight: "rgba(255, 255, 255, 0.045)",
-    rockDark: "rgba(0, 0, 0, 0.25)",
-    celestialType: "eclipse",
-    cloudColor: "rgba(148, 118, 146, 0.22)"
-  },
-  {
-    id: "cyber",
-    name: "มหานครไซเบอร์นีออน",
-    icon: "🌃",
-    skyTop: "#050b24",
-    skyBottom: "#0f2454",
-    ridgeFar: "#0b1a3d",
-    ridgeNear: "#07122b",
-    rimColor: "#38bdf8",
-    rimGlow: "rgba(56, 189, 248, 0.75)",
-    midColor: "#0f1c36",
-    deepColor: "#070d1c",
-    rockLight: "rgba(56, 189, 248, 0.06)",
-    rockDark: "rgba(0, 0, 0, 0.28)",
-    celestialType: "cyber_moon",
-    cloudColor: "rgba(56, 189, 248, 0.14)"
-  },
-  {
-    id: "forest",
-    name: "หุบเขาพฤกษาเรืองแสง",
-    icon: "🌲",
-    skyTop: "#051b1a",
-    skyBottom: "#0e3a34",
-    ridgeFar: "#082925",
-    ridgeNear: "#051c19",
-    rimColor: "#4ade80",
-    rimGlow: "rgba(74, 222, 128, 0.7)",
-    midColor: "#102824",
-    deepColor: "#071412",
-    rockLight: "rgba(74, 222, 128, 0.06)",
-    rockDark: "rgba(0, 0, 0, 0.28)",
-    celestialType: "twin_moons",
-    cloudColor: "rgba(167, 243, 208, 0.14)"
+    id: "meadow",
+    name: "Green Ridge",
+    skyTop: "#0f2854",
+    skyBottom: "#38bdf8",
+    topColor: "#4ade80",
+    midColor: "#854d0e",
+    deepColor: "#451a03",
+    cloudColor: "rgba(255,255,255,0.22)"
   },
   {
     id: "desert",
-    name: "ทะเลทรายสุริยะทองคำ",
-    icon: "🏜️",
-    skyTop: "#241006",
-    skyBottom: "#5c270c",
-    ridgeFar: "#3b1807",
-    ridgeNear: "#291004",
-    rimColor: "#facc15",
-    rimGlow: "rgba(250, 204, 21, 0.7)",
-    midColor: "#2e1a0f",
-    deepColor: "#170c06",
-    rockLight: "rgba(253, 224, 71, 0.06)",
-    rockDark: "rgba(0, 0, 0, 0.26)",
-    celestialType: "golden_sun",
-    cloudColor: "rgba(254, 215, 170, 0.16)"
+    name: "Dune Canyon",
+    skyTop: "#431407",
+    skyBottom: "#fb923c",
+    topColor: "#fde047",
+    midColor: "#ca8a04",
+    deepColor: "#713f12",
+    cloudColor: "rgba(255,237,213,0.18)"
   },
   {
     id: "glacier",
-    name: "ยอดเขาน้ำแข็งออโรร่า",
-    icon: "🏔️",
-    skyTop: "#06152d",
-    skyBottom: "#133b5c",
-    ridgeFar: "#0d2945",
-    ridgeNear: "#081c30",
-    rimColor: "#67e8f9",
-    rimGlow: "rgba(103, 232, 249, 0.8)",
-    midColor: "#132a42",
-    deepColor: "#091624",
-    rockLight: "rgba(224, 242, 254, 0.08)",
-    rockDark: "rgba(0, 0, 0, 0.25)",
-    celestialType: "aurora",
-    cloudColor: "rgba(224, 242, 254, 0.2)"
+    name: "Frost Peak",
+    skyTop: "#082f49",
+    skyBottom: "#67e8f9",
+    topColor: "#e0f2fe",
+    midColor: "#0284c7",
+    deepColor: "#0c4a6e",
+    cloudColor: "rgba(224,242,254,0.28)"
+  },
+  {
+    id: "citadel",
+    name: "Sky Citadel",
+    skyTop: "#1e1b4b",
+    skyBottom: "#818cf8",
+    topColor: "#c4b5fd",
+    midColor: "#4338ca",
+    deepColor: "#1e1b4b",
+    cloudColor: "rgba(233,213,255,0.2)"
   },
   {
     id: "volcano",
-    name: "แกนกลางลาวาอเวจี",
-    icon: "🌋",
-    skyTop: "#1a0606",
-    skyBottom: "#4c0d0d",
-    ridgeFar: "#2e0909",
-    ridgeNear: "#1f0505",
-    rimColor: "#fb923c",
-    rimGlow: "rgba(251, 146, 60, 0.8)",
-    midColor: "#261010",
-    deepColor: "#120606",
-    rockLight: "rgba(251, 146, 60, 0.07)",
-    rockDark: "rgba(0, 0, 0, 0.3)",
-    celestialType: "magma_sun",
-    cloudColor: "rgba(254, 202, 202, 0.15)"
+    name: "Magma Core",
+    skyTop: "#1c0a0a",
+    skyBottom: "#dc2626",
+    topColor: "#f97316",
+    midColor: "#7f1d1d",
+    deepColor: "#291515",
+    cloudColor: "rgba(254,202,202,0.16)"
   }
 ];
-
-export const WEATHER_TYPES = [
-  {
-    id: "heavy_gravity",
-    name: "แรงโน้มถ่วงหนัก +25%",
-    icon: "🌙",
-    gravityMult: 1.25,
-    windMult: 1.0,
-    fuelMult: 1.0,
-    damageMult: 1.0,
-    particleType: "embers",
-    desc: "กระสุนถูกดึงลงพื้นเร็วขึ้น 25% ต้องชาร์จแรงยิงเพิ่มขึ้น"
-  },
-  {
-    id: "clear",
-    name: "สภาพอากาศปลอดโปร่ง",
-    icon: "☀️",
-    gravityMult: 1.0,
-    windMult: 1.0,
-    fuelMult: 1.0,
-    damageMult: 1.0,
-    particleType: "stars",
-    desc: "แรงโน้มถ่วงและกระแสลมสมดุล เหมาะกับการเล็งแม่นยำ"
-  },
-  {
-    id: "storm",
-    name: "พายุฝนกระแสลมแรง +40%",
-    icon: "⛈️",
-    gravityMult: 1.0,
-    windMult: 1.4,
-    fuelMult: 1.0,
-    damageMult: 1.0,
-    particleType: "rain",
-    desc: "พายุฝนพัดกระสุนปลิวตามแรงลมมากขึ้น 40%"
-  },
-  {
-    id: "blizzard",
-    name: "พายุหิมะเยือกแข็ง (Fuel -25%)",
-    icon: "❄️",
-    gravityMult: 0.95,
-    windMult: 1.15,
-    fuelMult: 0.75,
-    damageMult: 1.0,
-    particleType: "snow",
-    desc: "หิมะหนาทำให้เคลื่อนที่ได้สั้นลง 25% ในแต่ละเทิร์น"
-  },
-  {
-    id: "low_gravity",
-    name: "สภาวะแรงโน้มถ่วงต่ำ -30%",
-    icon: "🪐",
-    gravityMult: 0.7,
-    windMult: 0.9,
-    fuelMult: 1.15,
-    damageMult: 1.0,
-    particleType: "stars",
-    desc: "กระสุนลอยค้างกลางอากาศได้ไกลขึ้นมาก"
-  },
-  {
-    id: "heatwave",
-    name: "พายุเถ้าภูเขาไฟ (ดาเมจ +20%)",
-    icon: "🔥",
-    gravityMult: 1.05,
-    windMult: 1.1,
-    fuelMult: 1.0,
-    damageMult: 1.2,
-    particleType: "ash",
-    desc: "อุณหภูมิเดือดเสริมอานุภาพแรงระเบิดทุกชนิด +20%"
-  }
-];
-
-/**
- * คืนค่ารูปแบบภัยพิบัติพื้นล่างที่ค่อยๆ สูงขึ้นทุกเทิร์น (น้ำท่วม / ลาวา / น้ำกรด / น้ำแข็ง / พลาสม่า)
- * สัมพันธ์กับฉากและสภาพภูมิอากาศที่สุ่มได้ เพื่อให้เกมบีบพื้นที่และจบไวขึ้นอย่างเร้าใจ!
- */
-export function getHazardProfile(themeId, weatherId) {
-  if (weatherId === "heatwave" || themeId === "volcano" || themeId === "desert") {
-    return {
-      type: "lava",
-      name: "ลาวาหลอมเหลว",
-      icon: "🌋",
-      topColor: "rgba(251, 146, 60, 0.92)",
-      deepColor: "rgba(153, 27, 27, 0.96)",
-      crestColor: "#fde047",
-      glowColor: "rgba(249, 115, 22, 0.75)",
-      bubbleColor: "#fef08a",
-      koText: "🌋 ตกลาวาหลอมละลาย K.O.!"
-    };
-  }
-  if (weatherId === "blizzard" || themeId === "glacier") {
-    return {
-      type: "ice_sea",
-      name: "ทะเลน้ำแข็งเยือกแข็ง",
-      icon: "🧊",
-      topColor: "rgba(56, 189, 248, 0.84)",
-      deepColor: "rgba(12, 74, 110, 0.95)",
-      crestColor: "#e0f2fe",
-      glowColor: "rgba(103, 232, 249, 0.7)",
-      bubbleColor: "#bae6fd",
-      koText: "🧊 จมน้ำแข็งเยือกแข็ง K.O.!"
-    };
-  }
-  if (themeId === "forest") {
-    return {
-      type: "acid",
-      name: "บึงกรดมรกต",
-      icon: "🧪",
-      topColor: "rgba(74, 222, 128, 0.85)",
-      deepColor: "rgba(6, 78, 59, 0.95)",
-      crestColor: "#bef264",
-      glowColor: "rgba(74, 222, 128, 0.7)",
-      bubbleColor: "#d9f99d",
-      koText: "🧪 จมบึงกรดพิษ K.O.!"
-    };
-  }
-  if (weatherId === "heavy_gravity" || themeId === "eclipse") {
-    return {
-      type: "void_plasma",
-      name: "ทะเลพลาสม่าสีเลือด",
-      icon: "🩸",
-      topColor: "rgba(244, 63, 94, 0.86)",
-      deepColor: "rgba(76, 5, 25, 0.96)",
-      crestColor: "#fda4af",
-      glowColor: "rgba(255, 71, 126, 0.75)",
-      bubbleColor: "#fecdd3",
-      koText: "🩸 จมพลาสม่ามืด K.O.!"
-    };
-  }
-  return {
-    type: "storm_water",
-    name: "น้ำท่วมพายุคลั่ง",
-    icon: "🌊",
-    topColor: "rgba(14, 165, 233, 0.84)",
-    deepColor: "rgba(15, 23, 42, 0.95)",
-    crestColor: "#bae6fd",
-    glowColor: "rgba(56, 189, 248, 0.65)",
-    bubbleColor: "#e0f2fe",
-    koText: "🌊 จมน้ำพายุ K.O.!"
-  };
-}
 
 // =========================================================================
 // Procedural Chibi Vehicle/Body & Default Face SVG Data URLs
@@ -903,25 +712,22 @@ export async function seedDefaultCatalog() {
 const PROFILE_KEY = "chibi_gunbound_profile_v1";
 
 export function loadPlayerProfile() {
-  const defaults = {
-    name: "Commander",
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // ignore
+  }
+  return {
+    name: "Pilot-" + Math.floor(100 + Math.random() * 900),
     level: 1,
     exp: 0,
     expToNext: 150,
     maxStageCleared: 0,
-    selectedMobileId: "mage_t1",
-    selectedThemeId: "eclipse",
-    selectedWeatherId: "heavy_gravity",
+    selectedMobileId: "armor_t1",
     wins: 0,
     score: 0
   };
-  try {
-    const raw = localStorage.getItem(PROFILE_KEY);
-    if (raw) return { ...defaults, ...JSON.parse(raw) };
-  } catch {
-    // ignore
-  }
-  return defaults;
 }
 
 export function savePlayerProfile(profile) {
@@ -944,72 +750,4 @@ export function grantExpToProfile(profile, amount) {
   }
   savePlayerProfile(updated);
   return { profile: updated, leveledUp };
-}
-
-// =========================================================================
-// Custom Game Settings (Sounds, Bullets, VFX, Background & Map Elements)
-// =========================================================================
-export const DEFAULT_GAME_SETTINGS = {
-  sounds: {
-    shootUrl: "",
-    heavyShootUrl: "",
-    explosionUrl: "",
-    missUrl: "./miss-fart.mp3",
-    skillUrl: "",
-    pickupUrl: ""
-  },
-  projectiles: {
-    cannonUrl: "",
-    clusterUrl: "",
-    laserUrl: "",
-    skillUrl: "",
-    ssUrl: "",
-    barrageUrl: "",
-    scale: 1.0
-  },
-  vfx: {
-    explosionUrl: "",
-    explosionColor: "#fb923c",
-    trailColor: "",
-    intensity: 1.0,
-    screenShake: true
-  },
-  environment: {
-    customBgUrl: "",
-    skyTopColor: "",
-    skyBottomColor: "",
-    groundTopColor: "",
-    groundDeepColor: "",
-    rimColor: "",
-    customStructureUrl: "",
-    showStructure: true,
-    showWeatherParticles: true,
-    hazardOverride: "auto",
-    hazardColor: ""
-  }
-};
-
-export function mergeGameSettings(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  return {
-    sounds: { ...DEFAULT_GAME_SETTINGS.sounds, ...(src.sounds || {}) },
-    projectiles: { ...DEFAULT_GAME_SETTINGS.projectiles, ...(src.projectiles || {}) },
-    vfx: { ...DEFAULT_GAME_SETTINGS.vfx, ...(src.vfx || {}) },
-    environment: { ...DEFAULT_GAME_SETTINGS.environment, ...(src.environment || {}) }
-  };
-}
-
-export async function loadGameSettings() {
-  try {
-    const raw = await dbRead("game_data/settings");
-    return mergeGameSettings(raw);
-  } catch {
-    return mergeGameSettings(null);
-  }
-}
-
-export async function saveGameSettings(settings) {
-  const merged = mergeGameSettings(settings);
-  await dbWrite("game_data/settings", merged);
-  return merged;
 }

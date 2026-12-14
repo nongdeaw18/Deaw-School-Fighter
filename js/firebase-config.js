@@ -38,16 +38,16 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
 
 // =========================================================================
-// >>> จุดใส่ firebaseConfig ของคุณ (เชื่อมต่อโปรเจกต์ chibi-gunbound แล้ว) <<<
+// >>> จุดใส่ firebaseConfig ของคุณ (วางทับค่าตัวอย่างด้านล่างได้เลย) <<<
 // =========================================================================
 export const firebaseConfig = {
-  apiKey: "AIzaSyBLWm0ZdvjWcoXWXyh2fB6h3POEBjWsmwg",
-  authDomain: "chibi-gunbound.firebaseapp.com",
-  databaseURL: "https://chibi-gunbound-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "chibi-gunbound",
-  storageBucket: "chibi-gunbound.firebasestorage.app",
-  messagingSenderId: "728373771406",
-  appId: "1:728373771406:web:d00408538184483916dddf"
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
+  databaseURL: "https://YOUR_PROJECT_ID-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "YOUR_PROJECT_ID",
+  storageBucket: "YOUR_PROJECT_ID.appspot.com",
+  messagingSenderId: "YOUR_MESSAGING_SENDER_ID",
+  appId: "YOUR_APP_ID"
 };
 
 export const isFirebaseConfigured =
@@ -169,20 +169,16 @@ export async function dbDelete(path) {
 }
 
 /**
- * อัปโหลดไฟล์ภาพไปยัง Firebase Storage
- * (หากยังไม่เปิด Storage/Blaze plan จะแปลงเป็น Data URL 256x256 อัตโนมัติเพื่อให้บันทึกใน RTDB ได้ทันที)
+ * อัปโหลดไฟล์ภาพไปยัง Firebase Storage (หากไม่ต่อ Firebase จะแปลงเป็น Data URL)
  */
 export async function uploadAssetFile(file, folder = "sprites") {
   if (storage) {
-    try {
-      const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
-      const fileRef = storageRef(storage, `${folder}/${safeName}`);
-      await uploadBytes(fileRef, file);
-      return await getDownloadURL(fileRef);
-    } catch (err) {
-      console.warn("[Firebase Storage] Upload failed (Spark plan?), falling back to Data URL:", err);
-    }
+    const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+    const fileRef = storageRef(storage, `${folder}/${safeName}`);
+    await uploadBytes(fileRef, file);
+    return await getDownloadURL(fileRef);
   }
+  // Fallback: แปลงเป็น Data URL เพื่อทดสอบบนเครื่องได้ทันที
   return await new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);

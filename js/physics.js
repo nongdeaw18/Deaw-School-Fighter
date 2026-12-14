@@ -1,18 +1,21 @@
 /**
  * Destructible Terrain & Artillery Ballistics Physics Engine
- * - Compact 1120x560 world so characters & structures appear large and crisp on mobile
- * - Central elevated hill + Destructible Center Structures (Castle, House, Brick Wall, Temple Arch)
- *   forcing true Gunbound parabolic arc shots (and destructible brick-by-brick!)
+ * - Deterministic terrain generation (by seed) for 100% synced Multiplayer maps
+ * - Pixel-accurate destructible terrain via offscreen canvas (destination-out craters)
+ * - Wind force, gravity, slope climbing, pitfall detection, and trajectory prediction
  */
 
 import { MAP_THEMES } from "./game-data.js";
 
-export const WORLD_WIDTH = 1120;
-export const WORLD_HEIGHT = 560;
-export const GRAVITY = 500;
-export const WIND_ACCEL_SCALE = 15;
-export const MAX_LAUNCH_SPEED = 900;
+export const WORLD_WIDTH = 1200;
+export const WORLD_HEIGHT = 640;
+export const GRAVITY = 520; // px / s^2
+export const WIND_ACCEL_SCALE = 15; // wind (-15..+15) => horizontal accel
+export const MAX_LAUNCH_SPEED = 940;
 
+/**
+ * Seeded PRNG (Mulberry32) เพื่อให้ทุกเครื่องใน Multiplayer สร้างภูมิประเทศเหมือนกันเป๊ะ
+ */
 export function createSeededRandom(seed) {
   let a = (seed >>> 0) || 1337;
   return function () {
@@ -25,19 +28,11 @@ export function createSeededRandom(seed) {
 }
 
 export class TerrainMap {
-  constructor(seed = 101, themeIndex = 0, envOverride = null) {
+  constructor(seed = 101, themeIndex = 0) {
     this.width = WORLD_WIDTH;
     this.height = WORLD_HEIGHT;
     this.seed = seed;
-    this.themeIndex = themeIndex % MAP_THEMES.length;
-    const baseTheme = MAP_THEMES[this.themeIndex];
-    this.envOverride = envOverride || {};
-    this.theme = {
-      ...baseTheme,
-      ...(this.envOverride.groundTopColor ? { midColor: this.envOverride.groundTopColor } : {}),
-      ...(this.envOverride.groundDeepColor ? { deepColor: this.envOverride.groundDeepColor } : {}),
-      ...(this.envOverride.rimColor ? { rimColor: this.envOverride.rimColor } : {})
-    };
+    this.theme = MAP_THEMES[themeIndex % MAP_THEMES.length];
 
     this.canvas = document.createElement("canvas");
     this.canvas.width = this.width;
@@ -46,20 +41,7 @@ export class TerrainMap {
 
     this.alphaBuffer = null;
     this.craters = [];
-    this.structureType = "castle";
     this.generate();
-  }
-
-  setThemeById(themeId) {
-    const idx = MAP_THEMES.findIndex((t) => t.id === themeId);
-    if (idx === -1) return;
-    this.themeIndex = idx;
-    this.theme = MAP_THEMES[idx];
-    const savedCraters = [...this.craters];
-    this.generate();
-    for (const c of savedCraters) {
-      this.carveCrater(c.x, c.y, c.r, true);
-    }
   }
 
   generate() {
@@ -67,43 +49,45 @@ export class TerrainMap {
     const rng = createSeededRandom(this.seed);
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // ออกแบบภูมิประเทศ 3 ยอดเขา: เนินฝั่งซ้ายและเนินฝั่งขวาสูงขึ้นชัดเจน (หนีน้ำได้นานขึ้น!)
-    // คั่นด้วยร่องหุบเขา และมีภูเขากลาง + ปราสาท/ก้อนอิฐสูงสุดตรงกลางเพื่อบังคับยิงวิถีโค้งเสมอ
-    const numAnchors = 16;
-    const anchors = [];
-    for (let i = 0; i <= numAnchors; i++) {
-      const t = i / numAnchors;
-      const ax = t * this.width;
-
-      // 1) เนินสูงฝั่งซ้าย (Team Alpha: t ~ 0.16) และเนินสูงฝั่งขวา (Team Beta: t ~ 0.84) ยกสูงขึ้น ~75px!
-      const distLeft = Math.abs(t - 0.16);
-      const leftHill = distLeft < 0.17 ? Math.cos((distLeft / 0.17) * (Math.PI / 2)) * (82 + rng() * 18) : 0;
-
-      const distRight = Math.abs(t - 0.84);
-      const rightHill = distRight < 0.17 ? Math.cos((distRight / 0.17) * (Math.PI / 2)) * (82 + rng() * 18) : 0;
-
-      // 2) เนินเขากลางสูงสุด (Center Fortress: t ~ 0.50) กั้นวิถีกระสุนตรง
-      const distCenter = Math.abs(t - 0.5);
-      const centerRidge =
-        distCenter < 0.18 ? Math.pow(Math.cos((distCenter / 0.18) * (Math.PI / 2)), 0.85) * (128 + rng() * 22) : 0;
-
-      const jitter = (rng() - 0.5) * 18;
-      let ay = 434 - Math.max(leftHill, rightHill, centerRidge) + jitter;
-      ay = Math.max(274, Math.min(452, ay));
-      anchors.push({ x: ax, y: ay });
-    }
+    // สุ่มคลื่นภูเขาและเกาะลอยสไตล์ Gunbound
+    const f1 = 0.004 + rng() * 0.003;
+    const f2 = 0.009 + rng() * 0.005;
+    const f3 = 0.019 + rng() * 0.008;
+    const p1 = rng() * Math.PI * 2;
+    const p2 = rng() * Math.PI * 2;
+    const p3 = rng() * Math.PI * 2;
+    const baseH = 385 + rng() * 45;
+    const hasAbyss = rng() > 0.45; // มีร่องเหวหรือขอบเหวให้ยิงตกแมพได้
 
     const heights = new Float32Array(this.width);
     for (let x = 0; x < this.width; x++) {
-      const segFloat = (x / this.width) * numAnchors;
-      const idx = Math.min(numAnchors - 1, Math.floor(segFloat));
-      const localT = segFloat - idx;
-      const smoothT = (1 - Math.cos(localT * Math.PI)) * 0.5;
-      heights[x] = anchors[idx].y * (1 - smoothT) + anchors[idx + 1].y * smoothT;
+      let y =
+        baseH +
+        Math.sin(x * f1 + p1) * 70 +
+        Math.sin(x * f2 + p2) * 34 +
+        Math.cos(x * f3 + p3) * 16;
+
+      // ขอบซ้าย-ขวาลาดลงเป็นหน้าผาเพื่อให้ตกลงเหวได้ถ้าโดนระเบิดขอบฉาก
+      const edgeLeft = Math.min(1, x / 85);
+      const edgeRight = Math.min(1, (this.width - 1 - x) / 85);
+      const edgeMask = Math.min(edgeLeft, edgeRight);
+      if (edgeMask < 1) {
+        y += (1 - edgeMask) * 290;
+      }
+
+      // เหวกลางเล็กน้อยในบางฉาก
+      if (hasAbyss) {
+        const centerDist = Math.abs(x - this.width * 0.5);
+        if (centerDist < 62) {
+          y += (1 - centerDist / 62) * 260;
+        }
+      }
+
+      heights[x] = Math.max(220, Math.min(this.height + 40, y));
     }
 
-    // 1. วาดชั้นดินหลัก
-    const grad = ctx.createLinearGradient(0, 280, 0, this.height);
+    // วาดชั้นดินหลัก (Deep -> Mid)
+    const grad = ctx.createLinearGradient(0, 220, 0, this.height);
     grad.addColorStop(0, this.theme.midColor);
     grad.addColorStop(1, this.theme.deepColor);
 
@@ -117,170 +101,46 @@ export class TerrainMap {
     ctx.fillStyle = grad;
     ctx.fill();
 
-    // ลวดลายหินใต้ดิน
+    // วาดลวดลายหินใต้ดิน
     ctx.save();
     ctx.globalCompositeOperation = "source-atop";
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < 65; i++) {
       const rx = rng() * this.width;
-      const ry = 310 + rng() * (this.height - 300);
-      const rw = 22 + rng() * 56;
-      const rh = 10 + rng() * 26;
-      ctx.fillStyle = i % 2 === 0 ? this.theme.rockLight : this.theme.rockDark;
+      const ry = 250 + rng() * (this.height - 250);
+      const rw = 16 + rng() * 44;
+      const rh = 8 + rng() * 20;
+      ctx.fillStyle = i % 2 === 0 ? "rgba(0,0,0,0.16)" : "rgba(255,255,255,0.08)";
       ctx.beginPath();
       ctx.ellipse(rx, ry, rw, rh, rng() * Math.PI, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.restore();
 
-    // 2. วาดเส้นขอบนีออนบนสันเขา
-    ctx.save();
+    // วาดชั้นผิวบน (หญ้า / หิมะ / ทราย / ลาวา)
+    ctx.beginPath();
+    for (let x = 0; x < this.width; x++) {
+      if (x === 0) ctx.moveTo(x, heights[x]);
+      else ctx.lineTo(x, heights[x]);
+    }
+    for (let x = this.width - 1; x >= 0; x--) {
+      ctx.lineTo(x, heights[x] + 18);
+    }
+    ctx.closePath();
+    ctx.fillStyle = this.theme.topColor;
+    ctx.fill();
+
+    // เส้นไฮไลต์ขอบผิวบน
     ctx.beginPath();
     for (let x = 0; x < this.width; x++) {
       if (x === 0) ctx.moveTo(x, heights[x] + 1.5);
       else ctx.lineTo(x, heights[x] + 1.5);
     }
-    ctx.shadowColor = this.theme.rimColor;
-    ctx.shadowBlur = 10;
-    ctx.strokeStyle = this.theme.rimColor;
-    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = "rgba(255,255,255,0.38)";
+    ctx.lineWidth = 3;
     ctx.stroke();
     ctx.restore();
 
-    // 3. สร้างสิ่งปลูกสร้างทำลายได้ตรงกลางด่าน (ถ้าไม่ได้ปิดหรือใส่รูปเองจาก Dashboard)
-    const types = ["castle", "bricks", "house", "fortress"];
-    this.structureType = types[Math.floor(rng() * types.length)];
-    if (this.envOverride?.showStructure !== false && !this.envOverride?.customStructureUrl) {
-      const centerX = Math.round(this.width * 0.5);
-      const groundCenterY = heights[centerX];
-      this.drawDestructibleCenterStructure(ctx, centerX, groundCenterY, this.structureType, rng);
-    }
-
     this.craters = [];
     this.refreshAlphaBuffer();
-  }
-
-  /**
-   * วาดปราสาท / บ้าน / กำแพงอิฐ ลงบน Terrain Canvas โดยตรง (ชนกระสุนจริง และระเบิดแหว่งได้จริง!)
-   */
-  drawDestructibleCenterStructure(ctx, cx, baseGroundY, type, rng) {
-    const baseY = baseGroundY + 14; // ฝังฐานลงในเนื้อเนินดินไม่ให้ลอย
-    const accent = this.theme.rimColor;
-
-    // ฟังก์ชันช่วยวาดบล็อกก้อนอิฐมีร่องปูน
-    const drawBrickWall = (x, y, w, h, brickFill, mortarStroke) => {
-      ctx.fillStyle = brickFill;
-      ctx.strokeStyle = mortarStroke;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(x, y, w, h, 3);
-      ctx.fill();
-      ctx.stroke();
-
-      const rowH = 14;
-      const colW = 24;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x, y, w, h);
-      ctx.clip();
-      ctx.strokeStyle = "rgba(15, 23, 42, 0.55)";
-      ctx.lineWidth = 1.6;
-      let rowIdx = 0;
-      for (let by = y; by < y + h; by += rowH) {
-        ctx.beginPath();
-        ctx.moveTo(x, by);
-        ctx.lineTo(x + w, by);
-        ctx.stroke();
-        const offset = (rowIdx % 2) * (colW / 2);
-        for (let bx = x + offset; bx < x + w; bx += colW) {
-          ctx.beginPath();
-          ctx.moveTo(bx, by);
-          ctx.lineTo(bx, by + rowH);
-          ctx.stroke();
-        }
-        rowIdx++;
-      }
-      ctx.restore();
-
-      // ขอบแสงนีออนด้านบนกำแพง
-      ctx.save();
-      ctx.strokeStyle = accent;
-      ctx.shadowColor = accent;
-      ctx.shadowBlur = 8;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + w, y);
-      ctx.stroke();
-      ctx.restore();
-    };
-
-    ctx.save();
-    if (type === "castle") {
-      // 🏰 ปราสาทหินตรงกลางพร้อมหอคอยคู่และใบเสมา
-      drawBrickWall(cx - 64, baseY - 82, 128, 86, "#334155", "#0f172a");
-      // หอคอยซ้าย-ขวาสูงขึ้นไปอีก
-      drawBrickWall(cx - 82, baseY - 118, 38, 122, "#475569", "#0f172a");
-      drawBrickWall(cx + 44, baseY - 118, 38, 122, "#475569", "#0f172a");
-      // ใบเสมาบนยอดปราสาท
-      for (let bx = cx - 82; bx <= cx + 68; bx += 22) {
-        drawBrickWall(bx, baseY - 132, 14, 15, "#64748b", "#0f172a");
-      }
-      // หน้าต่างไฟเรืองแสง
-      ctx.fillStyle = "#fde047";
-      ctx.beginPath();
-      ctx.arc(cx - 63, baseY - 88, 6, Math.PI, 0);
-      ctx.rect(cx - 69, baseY - 88, 12, 14);
-      ctx.arc(cx + 63, baseY - 88, 6, Math.PI, 0);
-      ctx.rect(cx + 57, baseY - 88, 12, 14);
-      ctx.fill();
-      // ประตูโค้งตรงกลาง
-      ctx.fillStyle = "#1e293b";
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(cx, baseY - 28, 18, Math.PI, 0);
-      ctx.lineTo(cx + 18, baseY);
-      ctx.lineTo(cx - 18, baseY);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    } else if (type === "house") {
-      // 🏠 บ้านหอคอยหลังคาจั่วบนยอดเนินกลาง
-      drawBrickWall(cx - 56, baseY - 76, 112, 80, "#7c2d12", "#291515");
-      // ปล่องไฟอิฐ
-      drawBrickWall(cx + 24, baseY - 122, 22, 48, "#57534e", "#1c1917");
-      // หลังคาทรงจั่วสามเหลี่ยม
-      ctx.fillStyle = "#b91c1c";
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(cx - 72, baseY - 74);
-      ctx.lineTo(cx, baseY - 134);
-      ctx.lineTo(cx + 72, baseY - 74);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // หน้าต่างบ้านสว่างอบอุ่น
-      ctx.fillStyle = "#fef08a";
-      ctx.strokeStyle = "#451a03";
-      ctx.lineWidth = 2;
-      ctx.fillRect(cx - 32, baseY - 56, 22, 22);
-      ctx.strokeRect(cx - 32, baseY - 56, 22, 22);
-      ctx.fillRect(cx + 10, baseY - 56, 22, 22);
-      ctx.strokeRect(cx + 10, baseY - 56, 22, 22);
-    } else if (type === "bricks") {
-      // 🧱 กำแพงก้อนอิฐพีระมิดหลายชั้นสไตล์คลาสสิก
-      drawBrickWall(cx - 78, baseY - 46, 156, 50, "#9a3412", "#27120b");
-      drawBrickWall(cx - 56, baseY - 88, 112, 44, "#c2410c", "#27120b");
-      drawBrickWall(cx - 32, baseY - 126, 64, 40, "#ea580c", "#27120b");
-    } else {
-      // ⛩️ ป้อมปราการซุ้มศิลาโบราณ
-      drawBrickWall(cx - 68, baseY - 105, 36, 108, "#3f3f46", "#18181b");
-      drawBrickWall(cx + 32, baseY - 105, 36, 108, "#3f3f46", "#18181b");
-      drawBrickWall(cx - 84, baseY - 130, 168, 28, "#52525b", "#18181b");
-      drawBrickWall(cx - 42, baseY - 152, 84, 24, "#71717a", "#18181b");
-    }
-    ctx.restore();
   }
 
   refreshAlphaBuffer() {
@@ -288,26 +148,25 @@ export class TerrainMap {
     this.alphaBuffer = img.data;
   }
 
+  /**
+   * ระเบิดพื้นดินให้แหว่งเป็นหลุม (Destructible Terrain)
+   */
   carveCrater(x, y, radius, record = true) {
     const cx = Math.round(x);
     const cy = Math.round(y);
     const r = Math.max(12, Math.round(radius));
     const ctx = this.ctx;
 
+    // 1. วาดรอยไหม้ขอบหลุมเฉพาะบริเวณที่มีเนื้อดิน
     ctx.save();
     ctx.globalCompositeOperation = "source-atop";
     ctx.beginPath();
-    ctx.arc(cx, cy, r + 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = this.theme.rimColor;
+    ctx.arc(cx, cy, r + 6, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
     ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, r + 9, 0, Math.PI * 2);
-    ctx.strokeStyle = this.theme.rimGlow;
-    ctx.lineWidth = 5;
-    ctx.stroke();
     ctx.restore();
 
+    // 2. เจาะรูโปร่งใสด้วย destination-out
     ctx.save();
     ctx.globalCompositeOperation = "destination-out";
     ctx.beginPath();
@@ -321,18 +180,18 @@ export class TerrainMap {
     this.refreshAlphaBuffer();
   }
 
+  /**
+   * รีเพลย์หลุมระเบิดที่ซิงก์มาจาก Firebase
+   */
   syncCraters(remoteCraters = []) {
-    if (!Array.isArray(remoteCraters) || remoteCraters.length === 0) return;
-    for (const c of remoteCraters) {
-      if (!c || typeof c.x !== "number" || typeof c.y !== "number") continue;
-      const cx = Math.round(c.x);
-      const cy = Math.round(c.y);
-      const cr = Math.max(12, Math.round(c.r || 42));
-      const exists = this.craters.some(
-        (lc) => Math.abs(lc.x - cx) <= 2 && Math.abs(lc.y - cy) <= 2 && Math.abs(lc.r - cr) <= 2
-      );
-      if (!exists) {
-        this.carveCrater(cx, cy, cr, true);
+    if (!Array.isArray(remoteCraters)) return;
+    if (remoteCraters.length < this.craters.length) {
+      this.generate();
+    }
+    for (let i = this.craters.length; i < remoteCraters.length; i++) {
+      const c = remoteCraters[i];
+      if (c && typeof c.x === "number" && typeof c.y === "number") {
+        this.carveCrater(c.x, c.y, c.r || 42, true);
       }
     }
   }
@@ -341,50 +200,65 @@ export class TerrainMap {
     const ix = Math.round(x);
     const iy = Math.round(y);
     if (ix < 0 || ix >= this.width || iy < 0 || iy >= this.height) return false;
-    return this.alphaBuffer[(iy * this.width + ix) * 4 + 3] > 40;
+    return this.alphaBuffer[(iy * this.width + ix) * 4 + 3] > 35;
   }
 
-  findSurfaceY(x, startY = 20) {
-    const ix = Math.max(12, Math.min(this.width - 12, Math.round(x)));
+  /**
+   * หาจุดพื้นผิวสำหรับวางตัวละคร (เริ่มต้นจาก startY)
+   */
+  findSurfaceY(x, startY = 40) {
+    const ix = Math.max(10, Math.min(this.width - 10, Math.round(x)));
     for (let y = Math.max(0, Math.round(startY)); y < this.height; y++) {
       if (this.isSolid(ix, y)) {
         return y;
       }
     }
-    return this.height + 60;
+    return this.height + 60; // ไม่มีพื้น -> ตกเหว
   }
 
+  /**
+   * คำนวณมุมเอียงของพื้นเพื่อหมุนตัวรถจิบิตามเนิน
+   */
   getSlopeAngle(x, y) {
-    const leftY = this.findLocalSurface(x - 14, y);
-    const rightY = this.findLocalSurface(x + 14, y);
+    const leftY = this.findLocalSurface(x - 12, y);
+    const rightY = this.findLocalSurface(x + 12, y);
     if (leftY === null || rightY === null) return 0;
-    return Math.max(-0.5, Math.min(0.5, Math.atan2(rightY - leftY, 28)));
+    return Math.max(-0.55, Math.min(0.55, Math.atan2(rightY - leftY, 24)));
   }
 
   findLocalSurface(x, refY) {
     const ix = Math.max(0, Math.min(this.width - 1, Math.round(x)));
-    const minY = Math.max(0, Math.round(refY - 28));
-    const maxY = Math.min(this.height - 1, Math.round(refY + 28));
+    const minY = Math.max(0, Math.round(refY - 26));
+    const maxY = Math.min(this.height - 1, Math.round(refY + 26));
     for (let y = minY; y <= maxY; y++) {
       if (this.isSolid(ix, y)) return y;
     }
     return null;
   }
 
-  tryMoveHorizontal(x, y, dx, maxClimb = 16) {
-    const nextX = Math.max(32, Math.min(this.width - 32, x + dx));
+  /**
+   * เดินซ้าย/ขวาตามความชันของภูเขา (ปีนเนินได้สูงสุด maxClimb px)
+   */
+  tryMoveHorizontal(x, y, dx, maxClimb = 14) {
+    const nextX = Math.max(24, Math.min(this.width - 24, x + dx));
+    // ถ้าตำแหน่งข้างหน้าเป็นอากาศ -> เดินไปได้แล้วให้แรงโน้มถ่วงจัดการ
     if (!this.isSolid(nextX, y - 2)) {
       return { x: nextX, y, moved: true };
     }
+    // พยายามปีนเนินทีละพิกเซล
     for (let step = 1; step <= maxClimb; step++) {
       if (!this.isSolid(nextX, y - step)) {
         return { x: nextX, y: y - step, moved: true };
       }
     }
+    // ชนกำแพงชันเกินไป
     return { x, y, moved: false };
   }
 }
 
+/**
+ * คำนวณความเร็วเริ่มต้นจากองศา (0..90), ทิศหันหน้า (1 | -1), และแรงยิง (0..1)
+ */
 export function computeLaunchVelocity(angleDeg, facing, powerRatio) {
   const rad = (angleDeg * Math.PI) / 180;
   const speed = 175 + Math.max(0.05, Math.min(1, powerRatio)) * (MAX_LAUNCH_SPEED - 175);
@@ -394,6 +268,9 @@ export function computeLaunchVelocity(angleDeg, facing, powerRatio) {
   };
 }
 
+/**
+ * จำลองเส้นวิถีโค้ง (Trajectory Preview) ให้ผู้เล่นเล็งง่ายขึ้น
+ */
 export function simulateTrajectory({
   startX,
   startY,
@@ -401,10 +278,8 @@ export function simulateTrajectory({
   facing,
   powerRatio,
   wind,
-  gravity = GRAVITY,
-  windScale = WIND_ACCEL_SCALE,
-  steps = 18,
-  dt = 0.042
+  steps = 26,
+  dt = 0.045
 }) {
   const { vx: initVx, vy: initVy } = computeLaunchVelocity(angleDeg, facing, powerRatio);
   const points = [];
@@ -412,11 +287,11 @@ export function simulateTrajectory({
   let y = startY;
   let vx = initVx;
   let vy = initVy;
-  const windAccel = wind * windScale;
+  const windAccel = wind * WIND_ACCEL_SCALE;
 
   for (let i = 0; i < steps; i++) {
     vx += windAccel * dt;
-    vy += gravity * dt;
+    vy += GRAVITY * dt;
     x += vx * dt;
     y += vy * dt;
     points.push({ x, y });
@@ -425,64 +300,54 @@ export function simulateTrajectory({
   return points;
 }
 
+/**
+ * แก้สมการวิถีโค้งสำหรับ AI บอส/มอนสเตอร์ เพื่อเล็งยิงใส่ผู้เล่นอย่างสมจริง
+ */
 export function solveAIShot({
   shooterX,
   shooterY,
   targetX,
   targetY,
   wind,
-  terrain = null,
-  gravity = GRAVITY,
-  windScale = WIND_ACCEL_SCALE,
   inaccuracy = 0.14
 }) {
   const facing = targetX >= shooterX ? 1 : -1;
-  let bestAngle = 55;
-  let bestPower = 0.62;
+  let bestAngle = 45;
+  let bestPower = 0.55;
   let bestDist = Infinity;
 
-  // เน้นมุมโด่ง 40°..78° เพื่อให้ AI ยิงโค้งข้ามปราสาท/กำแพงอิฐตรงกลางได้จริง!
-  const candidateAngles = [40, 48, 56, 64, 72, 78];
+  const candidateAngles = [25, 35, 45, 55, 65, 75];
   for (const ang of candidateAngles) {
-    for (let p = 0.25; p <= 0.98; p += 0.04) {
+    for (let p = 0.22; p <= 0.98; p += 0.04) {
       const { vx: ivx, vy: ivy } = computeLaunchVelocity(ang, facing, p);
-      let x = shooterX + facing * 24;
-      let y = shooterY - 28;
+      let x = shooterX;
+      let y = shooterY - 34;
       let vx = ivx;
       let vy = ivy;
       const dt = 0.04;
-      for (let t = 0; t < 95; t++) {
-        vx += wind * windScale * dt;
-        vy += gravity * dt;
+      for (let t = 0; t < 85; t++) {
+        vx += wind * WIND_ACCEL_SCALE * dt;
+        vy += GRAVITY * dt;
         x += vx * dt;
         y += vy * dt;
-        if (terrain && t > 3 && y >= 0 && terrain.isSolid(x, y)) {
-          const dHit = Math.hypot(x - targetX, y - (targetY - 22));
-          if (dHit < bestDist) {
-            bestDist = dHit;
-            bestAngle = ang;
-            bestPower = p;
-          }
-          break;
-        }
-        const d = Math.hypot(x - targetX, y - (targetY - 22));
-        if (d < 26 && d < bestDist) {
+        const d = Math.hypot(x - targetX, y - (targetY - 24));
+        if (d < bestDist) {
           bestDist = d;
           bestAngle = ang;
           bestPower = p;
-          break;
         }
         if (y > WORLD_HEIGHT + 30) break;
       }
     }
   }
 
-  const jitterAngle = (Math.random() - 0.5) * 12 * inaccuracy;
-  const jitterPower = (Math.random() - 0.5) * 0.18 * inaccuracy;
+  // เพิ่มความคลาดเคลื่อนตามระดับด่าน (ด่านหลังจะยิงแม่นขึ้น)
+  const jitterAngle = (Math.random() - 0.5) * 14 * inaccuracy;
+  const jitterPower = (Math.random() - 0.5) * 0.22 * inaccuracy;
 
   return {
     facing,
-    angle: Math.max(20, Math.min(84, Math.round(bestAngle + jitterAngle))),
-    power: Math.max(0.22, Math.min(0.98, bestPower + jitterPower))
+    angle: Math.max(15, Math.min(82, Math.round(bestAngle + jitterAngle))),
+    power: Math.max(0.2, Math.min(0.98, bestPower + jitterPower))
   };
 }
