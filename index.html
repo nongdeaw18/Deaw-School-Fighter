@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Chibi Gunbound — Artillery Battle</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="toast-banner" class="toast-banner hidden"></div>
+
+  <!-- ===================================================================== -->
+  <!-- LOBBY SCREEN -->
+  <!-- ===================================================================== -->
+  <div id="lobby-screen" class="lobby-screen">
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-icon">🎯</span>
+        <div>
+          <h1>CHIBI GUNBOUND</h1>
+          <small>Artillery Battle • ร่างจิบิ + หัวคนจริง</small>
+        </div>
+      </div>
+      <div class="top-bar-actions">
+        <span id="firebase-status-badge" class="badge badge-local">Loading...</span>
+        <a href="dashboard.html" class="btn btn-outline btn-sm">⚙️ Admin Dashboard</a>
+      </div>
+    </header>
+
+    <main class="lobby-grid">
+      <!-- Left: Pilot + Layered Chibi Preview + Class Advancement -->
+      <section class="card pilot-card">
+        <div class="pilot-header">
+          <input id="pilot-name-input" type="text" maxlength="18" placeholder="ชื่อนักบินของคุณ" class="pilot-name-input" />
+          <span id="pilot-level-text" class="level-badge">LV.1</span>
+        </div>
+
+        <div class="exp-bar-wrap">
+          <div class="exp-bar"><div id="pilot-exp-fill" class="exp-bar-fill"></div></div>
+          <small id="pilot-exp-text">EXP 0 / 150</small>
+        </div>
+
+        <div class="preview-stage">
+          <canvas id="lobby-preview-canvas" width="240" height="200"></canvas>
+          <div id="pilot-class-name" class="class-title">Armor Chibi Mk.I</div>
+          <div id="pilot-mobile-stats" class="stats-chips"></div>
+        </div>
+
+        <div class="pilot-actions">
+          <button id="btn-open-head-studio" type="button" class="btn btn-accent">
+            📸 ถ่าย / ตัดหัวคนจริง &amp; My Heads Gallery
+          </button>
+          <button id="btn-promote-class" type="button" class="btn btn-gold hidden">
+            ✨ อัปคลาสยานขั้นสูง!
+          </button>
+        </div>
+
+        <div class="sub-heading">เลือกพาหนะ / คลาสจิบิ</div>
+        <div id="mobile-selector-list" class="mobile-selector-list"></div>
+      </section>
+
+      <!-- Right: Mode Tabs (Single Player 40 Stages / Multiplayer 1v1-2v2 / Leaderboard) -->
+      <section class="card modes-card">
+        <nav class="tab-bar">
+          <button type="button" class="tab-btn active" data-lobby-tab="single">⚔️ ลุยด่าน 40 บอส</button>
+          <button type="button" class="tab-btn" data-lobby-tab="multi">🌐 Multiplayer 1v1 / 2v2</button>
+          <button type="button" class="tab-btn" data-lobby-tab="leaderboard">🏆 อันดับ</button>
+        </nav>
+
+        <!-- Single Player Panel -->
+        <div id="panel-single" class="lobby-tab-panel">
+          <div class="panel-intro">
+            <strong>โหมดลุยด่าน (Single Player):</strong> ปะทะ 20 มินิบอส (ด่านคี่) &amp; 20 บอสใหญ่ (ด่านคู่) เก็บ EXP อัปคลาสยาน!
+          </div>
+          <div id="stage-grid" class="stage-grid"></div>
+        </div>
+
+        <!-- Multiplayer Panel -->
+        <div id="panel-multi" class="lobby-tab-panel hidden">
+          <div class="mp-quick-box">
+            <div>
+              <strong>🎮 เล่นดวล 1v1 บนเครื่องเดียวทันที (Hotseat)</strong>
+              <p class="muted-msg">สลับเทิร์นยิง 2 คนบนจอเดียว เหมาะสำหรับทดสอบระบบทันทีโดยไม่ต้องรอ Firebase</p>
+            </div>
+            <button id="btn-hotseat-1v1" type="button" class="btn btn-primary">เริ่มดวล 1v1 ทันที</button>
+          </div>
+
+          <hr class="divider" />
+
+          <div class="mp-online-controls">
+            <div class="mp-row">
+              <select id="mp-mode-select" class="input-field">
+                <option value="1v1">โหมด 1v1 (2 ผู้เล่น)</option>
+                <option value="2v2">โหมด 2v2 (4 ผู้เล่น)</option>
+              </select>
+              <button id="btn-create-room" type="button" class="btn btn-accent">สร้างห้องออนไลน์</button>
+            </div>
+            <div class="mp-row">
+              <input id="join-room-code" type="text" maxlength="6" placeholder="ใส่รหัสห้อง เช่น A7K2P" class="input-field" />
+              <button id="btn-join-room" type="button" class="btn btn-outline">เข้าห้องด้วยรหัส</button>
+            </div>
+          </div>
+
+          <div id="room-waiting-box" class="room-waiting-box hidden">
+            <div class="room-waiting-header">
+              <span>รหัสห้อง: <strong id="waiting-room-code">-----</strong></span>
+              <button id="btn-room-leave" type="button" class="btn btn-danger btn-sm">ออกจากห้อง</button>
+            </div>
+            <div id="waiting-room-players" class="waiting-players"></div>
+            <button id="btn-room-start" type="button" class="btn btn-gold">🚀 เริ่มการดวล!</button>
+          </div>
+
+          <div class="sub-heading">ห้องออนไลน์ที่กำลังเปิดอยู่ (Firebase Realtime Database)</div>
+          <div id="online-rooms-list" class="online-rooms-list">
+            <div class="muted-msg">ใส่ <code>firebaseConfig</code> ใน <code>js/firebase-config.js</code> เพื่อดูห้องออนไลน์แบบ Real-time</div>
+          </div>
+        </div>
+
+        <!-- Leaderboard Panel -->
+        <div id="panel-leaderboard" class="lobby-tab-panel hidden">
+          <div class="sub-heading">ตารางอันดับสุดยอดพลปืนใหญ่ (game_data/leaderboard)</div>
+          <div id="leaderboard-list" class="leaderboard-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- BATTLE SCREEN (Mobile-First Touch-Action: None) -->
+  <!-- ===================================================================== -->
+  <div id="battle-screen" class="battle-screen hidden">
+    <!-- Top Tactical HUD -->
+    <div class="battle-hud-top">
+      <button id="btn-exit-battle" type="button" class="hud-exit-btn">✕ ออก</button>
+      <div class="hud-center-info">
+        <div id="hud-stage-label" class="hud-stage-label">STAGE 1</div>
+        <div id="hud-turn-text" class="hud-turn-text">เทิร์นของคุณ</div>
+      </div>
+      <div class="hud-wind-box">
+        <span class="wind-caption">WIND</span>
+        <span id="hud-wind-arrow" class="wind-arrow">➜</span>
+        <strong id="hud-wind-text">0</strong>
+      </div>
+      <div id="hud-timer-text" class="hud-timer-pill">25s</div>
+    </div>
+
+    <!-- Main Artillery Canvas -->
+    <div class="canvas-stage">
+      <canvas id="game-canvas"></canvas>
+    </div>
+
+    <!-- Bottom Mobile-First Controls Deck -->
+    <div class="battle-controls-deck">
+      <!-- Power & Fuel Bars Strip -->
+      <div class="gauges-strip">
+        <div class="gauge-block fuel-block">
+          <span>⛽ FUEL</span>
+          <div class="gauge-track"><div id="hud-fuel-fill" class="gauge-fill fuel-fill"></div></div>
+        </div>
+        <div class="gauge-block power-block">
+          <span>🔥 POWER</span>
+          <div class="gauge-track power-track">
+            <div id="hud-power-fill" class="gauge-fill power-fill"></div>
+            <div id="hud-power-last" class="power-last-marker" title="แรงยิงรอบก่อน"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls-row">
+        <!-- Left Cluster: Walk Left/Right + Aim Angle Up/Down -->
+        <div class="control-cluster left-cluster">
+          <div class="pad-group">
+            <button id="btn-move-left" type="button" class="touch-btn">◀ เดิน</button>
+            <button id="btn-move-right" type="button" class="touch-btn">เดิน ▶</button>
+          </div>
+          <div class="pad-group angle-group">
+            <button id="btn-angle-down" type="button" class="touch-btn angle-btn">▼ องศา</button>
+            <span id="hud-angle-val" class="angle-readout">45°</span>
+            <button id="btn-angle-up" type="button" class="touch-btn angle-btn">▲ องศา</button>
+          </div>
+        </div>
+
+        <!-- Right Cluster: Shot 1/2/SS + Skill + Cleanse + Hold FIRE -->
+        <div class="control-cluster right-cluster">
+          <div class="ammo-skill-col">
+            <div class="shot-buttons">
+              <button id="btn-shot-1" type="button" class="shot-btn active">Shot 1</button>
+              <button id="btn-shot-2" type="button" class="shot-btn">Shot 2</button>
+              <button id="btn-shot-ss" type="button" class="shot-btn ss-btn" disabled>SS 0%</button>
+            </div>
+            <div class="skill-buttons">
+              <button id="btn-use-skill" type="button" class="skill-btn">🛡️ SHIELD</button>
+              <button id="btn-use-cleanse" type="button" class="cleanse-btn hidden">✨ ล้างสถานะ</button>
+            </div>
+          </div>
+          <button id="btn-fire-charge" type="button" class="fire-btn">
+            <span>FIRE</span>
+            <small>กดค้างชาร์จ</small>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- HEAD STUDIO & MY HEADS GALLERY MODAL -->
+  <!-- ===================================================================== -->
+  <div id="head-studio-modal" class="modal-backdrop hidden">
+    <div class="modal-card studio-modal">
+      <div class="modal-header">
+        <h2>📸 Head Studio — ตัดหัวคนจริง &amp; My Heads Gallery</h2>
+        <button id="btn-close-studio" type="button" class="btn btn-outline btn-sm">✕ ปิด</button>
+      </div>
+
+      <div id="studio-status" class="studio-status">ถ่ายรูปหรืออัปโหลดภาพใบหน้า เพื่อลบพื้นหลังเป็น 256×256 PNG โปร่งใส</div>
+
+      <div class="studio-body">
+        <!-- Editor Side -->
+        <div class="studio-editor-col">
+          <div class="studio-source-row">
+            <label class="btn btn-primary btn-sm file-label">
+              📁 อัปโหลดรูป
+              <input id="studio-file-input" type="file" accept="image/*" hidden />
+            </label>
+            <button id="btn-studio-camera" type="button" class="btn btn-accent btn-sm">📷 เปิดกล้องถ่ายรูป</button>
+          </div>
+
+          <div id="studio-camera-box" class="camera-box hidden">
+            <video id="studio-video" playsinline muted></video>
+            <button id="btn-studio-snap" type="button" class="btn btn-gold btn-sm">📸 แชะ! ใช้ภาพนี้</button>
+          </div>
+
+          <div class="editor-canvas-wrap">
+            <canvas id="head-editor-canvas" width="256" height="256"></canvas>
+          </div>
+
+          <div class="studio-toolbar">
+            <button id="btn-auto-bg-ai" type="button" class="btn btn-gold btn-sm">✨ ลบพื้นหลัง AI</button>
+            <button id="btn-auto-bg-fast" type="button" class="btn btn-primary btn-sm">⚡ ตัดพื้นหลังด่วน</button>
+            <button id="btn-studio-circle" type="button" class="btn btn-outline btn-sm">⭕ ครอปวงรี</button>
+          </div>
+
+          <div class="studio-toolbar">
+            <button type="button" class="tool-btn active" data-studio-tool="erase">🧽 ยางลบ</button>
+            <button type="button" class="tool-btn" data-studio-tool="restore">🖌️ กู้คืน</button>
+            <button type="button" class="tool-btn" data-studio-tool="move">✋ เลื่อน/ครอป</button>
+            <button id="btn-studio-undo" type="button" class="tool-btn">↩ Undo</button>
+            <button id="btn-studio-redo" type="button" class="tool-btn">↪ Redo</button>
+          </div>
+
+          <div class="studio-sliders">
+            <label>ซูม: <input id="studio-zoom" type="range" min="0.4" max="2.5" step="0.02" value="1" /></label>
+            <label>ขนาดแปรง (<span id="studio-brush-val">22px</span>): <input id="studio-brush" type="range" min="6" max="54" value="22" /></label>
+            <label>ความไวตัดฉาก (<span id="studio-tol-val">38</span>): <input id="studio-tolerance" type="range" min="10" max="95" value="38" /></label>
+          </div>
+
+          <div class="studio-save-row">
+            <input id="studio-head-name" type="text" placeholder="ตั้งชื่อหัว เช่น หน้ายิ้ม / หน้าโหด" class="input-field" />
+            <button id="btn-studio-save" type="button" class="btn btn-accent">💾 บันทึก 256×256 PNG</button>
+          </div>
+        </div>
+
+        <!-- Gallery & Dynamic Reaction Heads Side -->
+        <div class="studio-gallery-col">
+          <div class="sub-heading">Dynamic Reaction Heads (สลับสีหน้าอัตโนมัติในเกม)</div>
+          <div id="reaction-slots-preview" class="reaction-slots-preview"></div>
+
+          <div class="slot-target-bar">
+            <span>คลิกเลือกช่องที่จะกำหนด:</span>
+            <button type="button" class="slot-pill active" data-reaction-slot="all">ใช้ทุกสถานะ</button>
+            <button type="button" class="slot-pill" data-reaction-slot="idle">Idle</button>
+            <button type="button" class="slot-pill" data-reaction-slot="charging">Charge</button>
+            <button type="button" class="slot-pill" data-reaction-slot="hurt">Hurt</button>
+            <button type="button" class="slot-pill" data-reaction-slot="low_hp">Low HP</button>
+          </div>
+
+          <div class="sub-heading">My Heads Gallery (บันทึกใน localStorage)</div>
+          <div id="my-heads-gallery" class="my-heads-gallery"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- BATTLE RESULT MODAL -->
+  <!-- ===================================================================== -->
+  <div id="battle-result-modal" class="modal-backdrop hidden">
+    <div class="modal-card result-modal">
+      <h2 id="result-title">🏆 VICTORY!</h2>
+      <p id="result-desc"></p>
+      <div class="result-actions">
+        <button id="btn-result-next" type="button" class="btn btn-gold">ลุยด่านต่อไป ▶</button>
+        <button id="btn-result-lobby" type="button" class="btn btn-outline">กลับหน้า Lobby</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/game.js"></script>
+</body>
+</html>

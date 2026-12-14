@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chibi Gunbound — Admin Dashboard</title>
+  <link rel="stylesheet" href="css/dashboard.css" />
+</head>
+<body>
+  <div id="dash-toast" class="dash-toast hidden"></div>
+
+  <!-- Firebase Auth Login Gate -->
+  <section id="auth-gate" class="auth-gate">
+    <div class="auth-card">
+      <h1>⚙️ Chibi Gunbound Dashboard</h1>
+      <p class="muted">เข้าสู่ระบบด้วย Firebase Authentication (Email/Password) เพื่อจัดการข้อมูล <code>game_data/players</code> และ <code>game_data/monsters</code></p>
+
+      <div id="auth-mode-notice" class="notice-box"></div>
+
+      <form id="login-form" class="auth-form">
+        <label>
+          อีเมลแอดมิน (Email)
+          <input id="login-email" type="email" required placeholder="admin@example.com" />
+        </label>
+        <label>
+          รหัสผ่าน (Password)
+          <input id="login-password" type="password" required placeholder="••••••••" />
+        </label>
+        <button type="submit" class="btn btn-primary">🔐 เข้าสู่ระบบ Firebase</button>
+      </form>
+
+      <div id="local-demo-wrap" class="local-demo-wrap hidden">
+        <button id="btn-enter-local-demo" type="button" class="btn btn-gold">
+          🧪 ทดสอบ Dashboard โหมด Local (ยังไม่ใส่ firebaseConfig)
+        </button>
+      </div>
+
+      <a href="index.html" class="back-link">← กลับหน้าเกมหลัก</a>
+    </div>
+  </section>
+
+  <!-- Main Dashboard Workspace -->
+  <div id="dashboard-app" class="dashboard-app hidden">
+    <header class="dash-header">
+      <div>
+        <h1>🎯 Chibi Gunbound Admin</h1>
+        <small id="dash-user-label">Signed in</small>
+      </div>
+      <div class="dash-header-actions">
+        <button id="btn-seed-default" type="button" class="btn btn-gold btn-sm">🌱 Seed ข้อมูลเริ่มต้น (40 ด่าน + คลาส)</button>
+        <a href="index.html" class="btn btn-outline btn-sm">🎮 เปิดหน้าเกม</a>
+        <button id="btn-logout" type="button" class="btn btn-danger btn-sm">ออกจากระบบ</button>
+      </div>
+    </header>
+
+    <nav class="dash-tabs">
+      <button type="button" class="dash-tab active" data-entity-tab="players">🚀 Players / ยานจิบิ (game_data/players)</button>
+      <button type="button" class="dash-tab" data-entity-tab="monsters">👑 Monsters &amp; Bosses (game_data/monsters)</button>
+    </nav>
+
+    <main class="dash-grid">
+      <!-- Left List Panel -->
+      <aside class="panel list-panel">
+        <div class="list-toolbar">
+          <button id="btn-new-entity" type="button" class="btn btn-accent btn-sm">+ เพิ่มรายการใหม่</button>
+          <select id="monster-tier-filter" class="input-sm hidden">
+            <option value="all">ทุก Tier</option>
+            <option value="normal">Normal</option>
+            <option value="miniboss">Miniboss (20 ตัว)</option>
+            <option value="boss">Boss (20 ตัว)</option>
+          </select>
+        </div>
+        <div id="entity-list" class="entity-list"></div>
+      </aside>
+
+      <!-- Right Editor + Live HeadTransform Preview -->
+      <section class="panel editor-panel">
+        <div class="editor-top">
+          <h2 id="editor-heading">เลือกรายการเพื่อแก้ไข</h2>
+          <div class="editor-top-btns">
+            <button id="btn-save-entity" type="button" class="btn btn-primary btn-sm">💾 บันทึกข้อมูล</button>
+            <button id="btn-delete-entity" type="button" class="btn btn-danger btn-sm">🗑️ ลบ</button>
+          </div>
+        </div>
+
+        <div class="editor-split">
+          <!-- Form Fields -->
+          <form id="entity-form" class="entity-form">
+            <div class="form-row-2">
+              <label>ID (Key ใน Database)
+                <input id="f-id" type="text" required placeholder="เช่น armor_t1 หรือ boss_01" />
+              </label>
+              <label>ชื่อตัวละคร / ยานพาหนะ
+                <input id="f-name" type="text" required />
+              </label>
+            </div>
+
+            <!-- Monster-only fields -->
+            <div id="monster-only-fields" class="form-row-3 hidden">
+              <label>Tier
+                <select id="f-tier">
+                  <option value="normal">normal</option>
+                  <option value="miniboss">miniboss</option>
+                  <option value="boss">boss</option>
+                </select>
+              </label>
+              <label>Stage (ด่าน 1-40)
+                <input id="f-stage" type="number" min="0" max="99" value="1" />
+              </label>
+              <label>EXP Reward
+                <input id="f-expReward" type="number" min="0" value="100" />
+              </label>
+            </div>
+
+            <!-- Player-only Class Advancement fields -->
+            <div id="player-only-fields" class="form-row-3">
+              <label>Class Tier (1-3)
+                <input id="f-classTier" type="number" min="1" max="5" value="1" />
+              </label>
+              <label>Unlock Level
+                <input id="f-unlockLevel" type="number" min="1" max="99" value="1" />
+              </label>
+              <label>Promote Level
+                <input id="f-promoteLevel" type="number" min="1" max="99" value="3" />
+              </label>
+              <label>Next Class ID (สายอัปคลาส)
+                <input id="f-nextClassId" type="text" placeholder="เช่น armor_t2" />
+              </label>
+              <label>Shot 2 Type
+                <select id="f-shot2Type">
+                  <option value="pierce">pierce (เจาะเกราะ)</option>
+                  <option value="spread">spread (แตกกระจาย 3 ลูก)</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="section-label">ค่าสถานะแนว Gunbound</div>
+            <div class="form-row-3">
+              <label>HP
+                <input id="f-hp" type="number" min="100" value="1000" />
+              </label>
+              <label>Attack Power (แรงระเบิด)
+                <input id="f-attackPower" type="number" min="20" value="210" />
+              </label>
+              <label>Blast Radius (รัศมีระเบิด)
+                <input id="f-blastRadius" type="number" min="15" max="120" value="46" />
+              </label>
+              <label>Move Fuel (ระยะเดิน)
+                <input id="f-moveFuel" type="number" min="20" max="300" value="100" />
+              </label>
+              <label>Charge Multiplier (ตัวคูณชาร์จ)
+                <input id="f-chargeShotMultiplier" type="number" step="0.05" min="1" max="3" value="1.45" />
+              </label>
+            </div>
+
+            <div class="section-label">พลังพิเศษ 5 รูปแบบ (Skill Config)</div>
+            <div class="form-row-4">
+              <label>skillType
+                <select id="f-skillType">
+                  <option value="stun">⚡ stun (คลื่นไฟฟ้า/มึนงง)</option>
+                  <option value="lifesteal">🩸 lifesteal (ดูดเลือด)</option>
+                  <option value="slow">🕸️ slow (โคลนหนืด/ลดเดิน)</option>
+                  <option value="shield">🛡️ shield (เกราะสะท้อน)</option>
+                  <option value="aoe">☄️ aoe (ฝนดาวตกปูพรม)</option>
+                </select>
+              </label>
+              <label>skillCooldown (เทิร์น)
+                <input id="f-skillCooldown" type="number" min="1" max="10" value="3" />
+              </label>
+              <label>skillDuration (เทิร์น)
+                <input id="f-skillDuration" type="number" min="1" max="6" value="2" />
+              </label>
+              <label>skillValue (% / จำนวนลูก)
+                <input id="f-skillValue" type="number" min="1" max="100" value="45" />
+              </label>
+            </div>
+
+            <div class="section-label">รูปภาพ Layered Compositing (อัปโหลดขึ้น Firebase Storage หรือใส่ URL)</div>
+            <div class="asset-input-row">
+              <label>bodyUrl (ร่างจิบิ/ยานพาหนะ)
+                <input id="f-bodyUrl" type="text" placeholder="URL รูป body โปร่งใส" />
+              </label>
+              <label class="btn btn-outline btn-sm upload-btn">
+                📤 อัปโหลด Body
+                <input id="upload-body" type="file" accept="image/*" hidden />
+              </label>
+            </div>
+
+            <div class="asset-input-row">
+              <label>headUrl (หัวเริ่มต้นสำหรับบอส/ทดสอบ)
+                <input id="f-headUrl" type="text" placeholder="URL รูปหัว 256x256 PNG" />
+              </label>
+              <label class="btn btn-outline btn-sm upload-btn">
+                📤 อัปโหลด Head
+                <input id="upload-head" type="file" accept="image/*" hidden />
+              </label>
+            </div>
+
+            <div class="asset-input-row">
+              <label>spriteUrl (Fallback สไปรต์ชิ้นเดียว กรณีไม่ใช้ Layered)
+                <input id="f-spriteUrl" type="text" placeholder="ว่างไว้เพื่อใช้ร่างจิบิ + หัวคนจริง" />
+              </label>
+              <label class="btn btn-outline btn-sm upload-btn">
+                📤 อัปโหลด Sprite
+                <input id="upload-sprite" type="file" accept="image/*" hidden />
+              </label>
+            </div>
+          </form>
+
+          <!-- Live HeadTransform Preview Box -->
+          <div class="preview-col">
+            <div class="section-label">Live Preview — ปรับตำแหน่งหัวคนจริง (headTransform)</div>
+            <canvas id="dash-preview-canvas" width="260" height="240"></canvas>
+
+            <div class="ht-sliders">
+              <label>offsetX (<span id="val-ox">0</span>)
+                <input id="f-ht-ox" type="range" min="-60" max="60" value="0" />
+              </label>
+              <label>offsetY (<span id="val-oy">-36</span>)
+                <input id="f-ht-oy" type="range" min="-90" max="30" value="-36" />
+              </label>
+              <label>scale (<span id="val-sc">0.92</span>)
+                <input id="f-ht-sc" type="range" min="0.4" max="1.8" step="0.02" value="0.92" />
+              </label>
+              <label>rotation (<span id="val-rot">0°</span>)
+                <input id="f-ht-rot" type="range" min="-45" max="45" value="0" />
+              </label>
+            </div>
+            <small class="muted">หัวคนจริงของผู้เล่นจาก My Heads Gallery จะถูกประกอบเข้ากับร่างนี้ตามค่า headTransform ด้านบนโดยอัตโนมัติ</small>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="js/dashboard.js"></script>
+</body>
+</html>
