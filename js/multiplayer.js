@@ -66,9 +66,9 @@ export class MultiplayerManager {
   }
 
   /**
-   * สร้างห้องใหม่ (1v1 หรือ 2v2)
+   * สร้างห้องใหม่ (1v1 หรือ 2v2) พร้อมฉากพื้นหลังและสภาพภูมิอากาศที่ Host เลือก
    */
-  async createRoom(mode = "1v1", playerPayload) {
+  async createRoom(mode = "1v1", playerPayload, envOptions = {}) {
     if (!this.available) {
       throw new Error("กรุณาใส่ firebaseConfig ใน js/firebase-config.js เพื่อเปิดใช้งาน Multiplayer ออนไลน์");
     }
@@ -77,7 +77,9 @@ export class MultiplayerManager {
     const roomId = generateRoomCode();
     const maxPlayers = mode === "2v2" ? 4 : 2;
     const mapSeed = Math.floor(1000 + Math.random() * 90000);
-    const themeIndex = Math.floor(Math.random() * 5);
+    const themeIndex = envOptions.themeIndex ?? 0;
+    const themeId = envOptions.themeId || "eclipse";
+    const weatherId = envOptions.weatherId || "heavy_gravity";
 
     const hostPlayer = {
       ...playerPayload,
@@ -95,8 +97,11 @@ export class MultiplayerManager {
       status: "waiting",
       mapSeed,
       themeIndex,
+      themeId,
+      weatherId,
       wind: Math.floor(Math.random() * 17) - 8,
       turnIndex: 0,
+      turnNumber: 1,
       turnOrder: [this.playerId],
       craters: [],
       lastShot: null,
@@ -257,6 +262,14 @@ export class MultiplayerManager {
     updates.lastShot = null;
 
     await update(ref(db, `rooms/${this.roomId}`), updates);
+  }
+
+  /**
+   * ซิงก์การเปลี่ยนฉากพื้นหลัง / สภาพภูมิอากาศในห้อง
+   */
+  syncEnvironment(themeId, weatherId) {
+    if (!this.available || !this.roomId) return;
+    update(ref(db, `rooms/${this.roomId}`), { themeId, weatherId }).catch(() => {});
   }
 
   /**
