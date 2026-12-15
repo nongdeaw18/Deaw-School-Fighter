@@ -945,3 +945,71 @@ export function grantExpToProfile(profile, amount) {
   savePlayerProfile(updated);
   return { profile: updated, leveledUp };
 }
+
+// =========================================================================
+// Custom Game Settings (Sounds, Bullets, VFX, Background & Map Elements)
+// =========================================================================
+export const DEFAULT_GAME_SETTINGS = {
+  sounds: {
+    shootUrl: "",
+    heavyShootUrl: "",
+    explosionUrl: "",
+    missUrl: "./miss-fart.mp3",
+    skillUrl: "",
+    pickupUrl: ""
+  },
+  projectiles: {
+    cannonUrl: "",
+    clusterUrl: "",
+    laserUrl: "",
+    skillUrl: "",
+    ssUrl: "",
+    barrageUrl: "",
+    scale: 1.0
+  },
+  vfx: {
+    explosionUrl: "",
+    explosionColor: "#fb923c",
+    trailColor: "",
+    intensity: 1.0,
+    screenShake: true
+  },
+  environment: {
+    customBgUrl: "",
+    skyTopColor: "",
+    skyBottomColor: "",
+    groundTopColor: "",
+    groundDeepColor: "",
+    rimColor: "",
+    customStructureUrl: "",
+    showStructure: true,
+    showWeatherParticles: true,
+    hazardOverride: "auto",
+    hazardColor: ""
+  }
+};
+
+export function mergeGameSettings(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    sounds: { ...DEFAULT_GAME_SETTINGS.sounds, ...(src.sounds || {}) },
+    projectiles: { ...DEFAULT_GAME_SETTINGS.projectiles, ...(src.projectiles || {}) },
+    vfx: { ...DEFAULT_GAME_SETTINGS.vfx, ...(src.vfx || {}) },
+    environment: { ...DEFAULT_GAME_SETTINGS.environment, ...(src.environment || {}) }
+  };
+}
+
+export async function loadGameSettings() {
+  try {
+    const raw = await dbRead("game_data/settings");
+    return mergeGameSettings(raw);
+  } catch {
+    return mergeGameSettings(null);
+  }
+}
+
+export async function saveGameSettings(settings) {
+  const merged = mergeGameSettings(settings);
+  await dbWrite("game_data/settings", merged);
+  return merged;
+}

@@ -16,6 +16,8 @@ import {
   WEATHER_TYPES,
   getHazardProfile,
   loadGameCatalog,
+  loadGameSettings,
+  mergeGameSettings,
   loadPlayerProfile,
   savePlayerProfile,
   grantExpToProfile,
@@ -47,15 +49,48 @@ class SoundFX {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.customSounds = {};
+    this.urlAudioCache = new Map();
     this.fartRawBytes = null;
     this.fartAudioBuffer = null;
     this.fartHtmlAudio = new Audio("./miss-fart.mp3");
     this.fartHtmlAudio.preload = "auto";
     this.preloadFartMp3();
   }
-  async preloadFartMp3() {
+  applySettings(settings) {
+    this.customSounds = settings?.sounds || {};
+    const urls = Object.values(this.customSounds).filter(Boolean);
+    urls.forEach((u) => this.preloadCustomUrl(u));
+    if (this.customSounds.missUrl && this.customSounds.missUrl !== "./miss-fart.mp3") {
+      this.fartHtmlAudio = new Audio(this.customSounds.missUrl);
+      this.fartHtmlAudio.preload = "auto";
+      this.fartAudioBuffer = null;
+      this.fartRawBytes = null;
+      this.preloadFartMp3(this.customSounds.missUrl);
+    }
+  }
+  preloadCustomUrl(url) {
+    if (!url || this.urlAudioCache.has(url)) return;
+    const el = new Audio(url);
+    el.preload = "auto";
+    this.urlAudioCache.set(url, el);
+  }
+  playCustomUrl(url, volume = 0.85) {
+    if (this.muted || !url) return false;
     try {
-      const res = await fetch("./miss-fart.mp3");
+      this.preloadCustomUrl(url);
+      const cached = this.urlAudioCache.get(url);
+      const audio = cached ? cached.cloneNode() : new Audio(url);
+      audio.volume = volume;
+      audio.play().catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  async preloadFartMp3(url = "./miss-fart.mp3") {
+    try {
+      const res = await fetch(url);
       if (res.ok) {
         this.fartRawBytes = await res.arrayBuffer();
       }
@@ -87,7 +122,10 @@ class SoundFX {
     }
     return this.ctx;
   }
-  playShoot(heavy = false) {
+  playShoot(heavy = false, unitCustomUrl = "") {
+    if (unitCustomUrl && this.playCustomUrl(unitCustomUrl, 0.85)) return;
+    const globalUrl = heavy ? this.customSounds.heavyShootUrl : this.customSounds.shootUrl;
+    if (globalUrl && this.playCustomUrl(globalUrl, 0.85)) return;
     const ctx = this.ensure();
     if (!ctx) return;
     const osc = ctx.createOscillator();
@@ -102,6 +140,7 @@ class SoundFX {
     osc.stop(ctx.currentTime + (heavy ? 0.35 : 0.21));
   }
   playExplosion(big = false) {
+    if (this.customSounds.explosionUrl && this.playCustomUrl(this.customSounds.explosionUrl, big ? 0.95 : 0.8)) return;
     const ctx = this.ensure();
     if (!ctx) return;
     const dur = big ? 0.45 : 0.28;
@@ -122,6 +161,7 @@ class SoundFX {
     src.start();
   }
   playSkill() {
+    if (this.customSounds.skillUrl && this.playCustomUrl(this.customSounds.skillUrl, 0.85)) return;
     const ctx = this.ensure();
     if (!ctx) return;
     const osc = ctx.createOscillator();
@@ -136,6 +176,7 @@ class SoundFX {
     osc.stop(ctx.currentTime + 0.25);
   }
   playPickup() {
+    if (this.customSounds.pickupUrl && this.playCustomUrl(this.customSounds.pickupUrl, 0.85)) return;
     const ctx = this.ensure();
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -202,6 +243,7 @@ class ChibiGunboundApp {
     this.sfx = new SoundFX();
     this.mp = new MultiplayerManager();
     this.catalog = { players: {}, monsters: {} };
+    this.gameSettings = mergeGameSettings(null);
     this.profile = loadPlayerProfile();
     this.reactionHeads = loadActiveReactionHeads();
 
@@ -271,6 +313,9 @@ class ChibiGunboundApp {
     this.bindBattleControls();
 
     this.catalog = await loadGameCatalog();
+    this.gameSettings = await loadGameSettings();
+    this.sfx.applySettings(this.gameSettings);
+    this.renderer?.setCustomSettings(this.gameSettings);
     if (!this.catalog.players[this.profile.selectedMobileId]) {
       this.profile.selectedMobileId = Object.keys(this.catalog.players)[0];
       savePlayerProfile(this.profile);
@@ -307,7 +352,21 @@ class ChibiGunboundApp {
   }
 
   getActiveHazard() {
-    return getHazardProfile(this.activeThemeId, this.activeWeatherId);
+    const base = getHazardProfile(this.activeThemeId, this.activeWeatherId);
+    const env = this.gameSettings?.environment || {};
+    const override = env.hazardOverride && env.hazardOverride !== "auto" ? env.hazardOverride : "";
+    let merged = { ...base };
+    if (override === "water") {
+      merged = { ...base, type: "water", name: "น้ำท่วมสูง", icon: "🌊", crestColor: "#38bdf8", bodyTop: "rgba(14,165,233,0.72)", bodyBottom: "rgba(3,105,161,0.94)" };
+    } else if (override === "lava") {
+      merged = { ...base, type: "lava", name: "ลาวาเดือด", icon: "🌋", crestColor: "#fb923c", bodyTop: "rgba(249,115,22,0.8)", bodyBottom: "rgba(153,27,27,0.95)" };
+    } else if (override === "acid") {
+      merged = { ...base, type: "acid", name: "บึงกรดพิษ", icon: "☣️", crestColor: "#a3e635", bodyTop: "rgba(132,204,22,0.75)", bodyBottom: "rgba(22,101,52,0.95)" };
+    }
+    if (env.hazardColor) {
+      merged.crestColor = env.hazardColor;
+    }
+    return merged;
   }
 
   getEffectiveGravity() {
@@ -865,6 +924,8 @@ class ChibiGunboundApp {
       },
       bodyUrl: cfg.bodyUrl || "",
       spriteUrl: cfg.spriteUrl || "",
+      customShootSoundUrl: cfg.customShootSoundUrl || "",
+      customBulletUrl: cfg.customBulletUrl || "",
       headUrl: overrides.headUrl || cfg.headUrl || "",
       reactionHeads: overrides.reactionHeads || null,
       headTransform: cfg.headTransform || { offsetX: 0, offsetY: -36, scale: 0.92, rotation: 0 },
@@ -942,7 +1003,8 @@ class ChibiGunboundApp {
 
     this.terrain = new TerrainMap(
       this.currentStage * 7919 + Math.floor(Math.random() * 500),
-      this.getThemeIndex(this.activeThemeId)
+      this.getThemeIndex(this.activeThemeId),
+      this.gameSettings?.environment
     );
 
     const mobile = this.getSelectedMobile();
@@ -1001,7 +1063,8 @@ class ChibiGunboundApp {
     this.rollRandomEnvironment();
     this.terrain = new TerrainMap(
       Math.floor(Math.random() * 99999),
-      this.getThemeIndex(this.activeThemeId)
+      this.getThemeIndex(this.activeThemeId),
+      this.gameSettings?.environment
     );
 
     const mobile = this.getSelectedMobile();
@@ -1063,7 +1126,8 @@ class ChibiGunboundApp {
 
     this.terrain = new TerrainMap(
       room.mapSeed || 101,
-      this.getThemeIndex(this.activeThemeId)
+      this.getThemeIndex(this.activeThemeId),
+      this.gameSettings?.environment
     );
     this.terrain.syncCraters(room.craters || []);
 
@@ -1528,7 +1592,8 @@ class ChibiGunboundApp {
     const boostMult = unit.statuses?.atkBoost ? 1.5 : 1.0;
     if (unit.statuses) unit.statuses.atkBoost = false;
     const isHeavy = weaponKey === "mega" || weaponKey === "barrage";
-    this.sfx.playShoot(isHeavy);
+    this.sfx.playShoot(isHeavy, unit.customShootSoundUrl);
+    const customTrail = this.gameSettings?.vfx?.trailColor || "";
 
     const makeProj = (angleOffset, powerMult, dmgMult, radiusMult, customColor, extra = {}) => {
       const { vx, vy } = computeLaunchVelocity(
@@ -1543,13 +1608,15 @@ class ChibiGunboundApp {
         vx,
         vy,
         wind,
+        weaponKey: weaponKey === "mega" ? "ss" : weaponKey,
         shotType: weaponKey === "mega" ? "ss" : "normal",
         skillType,
         damage: unit.attackPower * dmgMult * weatherDmgMult * boostMult,
         blastRadius: unit.blastRadius * radiusMult,
         pierceShield: Boolean(extra.pierceShield),
+        customBulletUrl: unit.customBulletUrl || "",
         color: customColor,
-        trailColor: extra.trailColor || "rgba(250, 204, 21, 0.6)",
+        trailColor: customTrail || extra.trailColor || "rgba(250, 204, 21, 0.6)",
         trail: [],
         age: 0,
         isMeteorSpawner: Boolean(extra.isMeteorSpawner)
@@ -1598,7 +1665,9 @@ class ChibiGunboundApp {
     const shooter = this.units.find((u) => u.id === p.shooterId);
     const big = p.shotType === "ss" || p.blastRadius >= 56;
     this.sfx.playExplosion(big);
-    this.shakeAmount = Math.max(this.shakeAmount, big ? 15 : 8);
+    if (this.gameSettings?.vfx?.screenShake !== false) {
+      this.shakeAmount = Math.max(this.shakeAmount, big ? 15 : 8);
+    }
 
     // 1. เจาะหลุมระเบิดขอบนีออน
     this.terrain.carveCrater(ix, iy, p.blastRadius, true);
@@ -1725,6 +1794,22 @@ class ChibiGunboundApp {
   }
 
   spawnExplosionVFX(x, y, radius, mainColor = "#fb923c") {
+    const vfx = this.gameSettings?.vfx || {};
+    const expColor = vfx.explosionColor || mainColor;
+    const count = Math.max(6, Math.round(22 * Number(vfx.intensity || 1.0)));
+
+    if (vfx.explosionUrl) {
+      this.particles.push({
+        type: "image",
+        imageUrl: vfx.explosionUrl,
+        x,
+        y,
+        maxRadius: radius * 1.35,
+        life: 0.42,
+        maxLife: 0.42
+      });
+    }
+
     this.particles.push({
       type: "ring",
       x,
@@ -1732,11 +1817,11 @@ class ChibiGunboundApp {
       radius: 8,
       maxRadius: radius * 1.45,
       size: 5,
-      color: mainColor,
+      color: expColor,
       life: 0.34,
       maxLife: 0.34
     });
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 60 + Math.random() * 230;
       this.particles.push({
@@ -1746,7 +1831,7 @@ class ChibiGunboundApp {
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd - 60,
         size: 2.5 + Math.random() * 5,
-        color: i % 3 === 0 ? "#ffffff" : i % 2 === 0 ? mainColor : this.getActiveTheme().rimColor,
+        color: i % 3 === 0 ? "#ffffff" : i % 2 === 0 ? expColor : this.getActiveTheme().rimColor,
         life: 0.4 + Math.random() * 0.4,
         maxLife: 0.8
       });

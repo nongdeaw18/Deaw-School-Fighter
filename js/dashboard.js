@@ -11,7 +11,11 @@ import {
   uploadAssetFile
 } from "./firebase-config.js";
 import {
+  DEFAULT_GAME_SETTINGS,
   loadGameCatalog,
+  loadGameSettings,
+  saveGameSettings,
+  mergeGameSettings,
   seedDefaultCatalog,
   createChibiBodyDataUrl,
   createDefaultHeadDataUrl
@@ -24,8 +28,9 @@ const SESSION_UNLOCK_KEY = "chibi_gunbound_admin_unlocked";
 
 class DashboardApp {
   constructor() {
-    this.tab = "players"; // 'players' | 'monsters'
+    this.tab = "players"; // 'players' | 'monsters' | 'settings'
     this.catalog = { players: {}, monsters: {} };
+    this.settings = mergeGameSettings(null);
     this.selectedId = null;
     this.sampleHeadUrl = loadActiveReactionHeads().urls.idle || createDefaultHeadDataUrl();
 
@@ -62,6 +67,8 @@ class DashboardApp {
     if (lbl) lbl.textContent = userLabel;
 
     this.catalog = await loadGameCatalog();
+    this.settings = await loadGameSettings();
+    this.fillSettingsForm(this.settings);
     this.renderList();
     this.selectFirstInCurrentTab();
   }
@@ -99,17 +106,22 @@ class DashboardApp {
       this.showToast("🌱 Seed ข้อมูลเริ่มต้นครบ 40 ด่านและสายอัปคลาสเรียบร้อย!");
     });
 
-    // Switch Tabs (Players / Monsters)
+    // Switch Tabs (Players / Monsters / Settings)
     document.querySelectorAll("[data-entity-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         this.tab = btn.dataset.entityTab;
         document.querySelectorAll("[data-entity-tab]").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
-        document.getElementById("monster-tier-filter")?.classList.toggle("hidden", this.tab !== "monsters");
-        document.getElementById("monster-only-fields")?.classList.toggle("hidden", this.tab !== "monsters");
-        document.getElementById("player-only-fields")?.classList.toggle("hidden", this.tab !== "players");
-        this.renderList();
-        this.selectFirstInCurrentTab();
+        const isSettings = this.tab === "settings";
+        document.getElementById("dash-grid-entities")?.classList.toggle("hidden", isSettings);
+        document.getElementById("settings-panel")?.classList.toggle("hidden", !isSettings);
+        if (!isSettings) {
+          document.getElementById("monster-tier-filter")?.classList.toggle("hidden", this.tab !== "monsters");
+          document.getElementById("monster-only-fields")?.classList.toggle("hidden", this.tab !== "monsters");
+          document.getElementById("player-only-fields")?.classList.toggle("hidden", this.tab !== "players");
+          this.renderList();
+          this.selectFirstInCurrentTab();
+        }
       });
     });
 
@@ -199,6 +211,56 @@ class DashboardApp {
     bindUpload("upload-body", "f-bodyUrl", "bodies");
     bindUpload("upload-head", "f-headUrl", "heads");
     bindUpload("upload-sprite", "f-spriteUrl", "sprites");
+    bindUpload("upload-char-sound", "f-customShootSoundUrl", "sounds");
+    bindUpload("upload-char-bullet", "f-customBulletUrl", "bullets");
+
+    // Generic upload buttons inside Settings tab
+    document.querySelectorAll("[data-upload-target]").forEach((inputEl) => {
+      inputEl.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const targetId = inputEl.dataset.uploadTarget;
+        const folder = inputEl.dataset.folder || "assets";
+        this.showToast("กำลังอัปโหลดไฟล์...");
+        try {
+          const url = await uploadAssetFile(file, folder);
+          const field = document.getElementById(targetId);
+          if (field) field.value = url;
+          this.showToast("อัปโหลดไฟล์สำเร็จ!");
+        } catch (err) {
+          this.showToast("อัปโหลดไม่สำเร็จ: " + err.message);
+        }
+        e.target.value = "";
+      });
+    });
+
+    // Test Audio Buttons
+    document.querySelectorAll("[data-test-audio]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const url = (document.getElementById(btn.dataset.testAudio)?.value || "").trim();
+        if (!url) {
+          this.showToast("ช่องนี้ยังว่าง (ใช้เสียงสังเคราะห์มาตรฐานของระบบ)");
+          return;
+        }
+        try {
+          const audio = new Audio(url);
+          audio.play().catch((err) => this.showToast("เล่นเสียงไม่สำเร็จ: " + err.message));
+        } catch (err) {
+          this.showToast("เล่นเสียงไม่สำเร็จ: " + err.message);
+        }
+      });
+    });
+
+    // Settings Range Labels & Save / Reset
+    document.getElementById("s-proj-scale")?.addEventListener("input", () => this.updateSliderLabels());
+    document.getElementById("s-vfx-intensity")?.addEventListener("input", () => this.updateSliderLabels());
+    document.getElementById("btn-save-settings")?.addEventListener("click", () => this.saveSettingsFromForm());
+    document.getElementById("btn-reset-settings")?.addEventListener("click", async () => {
+      if (!confirm("ต้องการรีเซ็ตเสียง กระสุน เอฟเฟกต์ และฉากกลับเป็นค่าเริ่มต้นใช่ไหม?")) return;
+      this.settings = await saveGameSettings(DEFAULT_GAME_SETTINGS);
+      this.fillSettingsForm(this.settings);
+      this.showToast("🔄 รีเซ็ตการตั้งค่ากลับเป็นค่าเริ่มต้นแล้ว!");
+    });
   }
 
   getCurrentCollection() {
@@ -289,6 +351,8 @@ class DashboardApp {
     setVal("f-bodyUrl", item.bodyUrl || "");
     setVal("f-headUrl", item.headUrl || "");
     setVal("f-spriteUrl", item.spriteUrl || "");
+    setVal("f-customShootSoundUrl", item.customShootSoundUrl || "");
+    setVal("f-customBulletUrl", item.customBulletUrl || "");
 
     const ht = item.headTransform || { offsetX: 0, offsetY: -36, scale: 0.92, rotation: 0 };
     setVal("f-ht-ox", ht.offsetX ?? 0);
@@ -320,6 +384,8 @@ class DashboardApp {
       bodyUrl: str("f-bodyUrl"),
       headUrl: str("f-headUrl"),
       spriteUrl: str("f-spriteUrl"),
+      customShootSoundUrl: str("f-customShootSoundUrl"),
+      customBulletUrl: str("f-customBulletUrl"),
       headTransform: {
         offsetX: num("f-ht-ox", 0),
         offsetY: num("f-ht-oy", -36),
@@ -388,6 +454,115 @@ class DashboardApp {
     set("val-oy", document.getElementById("f-ht-oy")?.value ?? "-36");
     set("val-sc", document.getElementById("f-ht-sc")?.value ?? "0.92");
     set("val-rot", `${document.getElementById("f-ht-rot")?.value ?? "0"}°`);
+    set("val-proj-scale", Number(document.getElementById("s-proj-scale")?.value ?? 1).toFixed(2));
+    set("val-vfx-intensity", Number(document.getElementById("s-vfx-intensity")?.value ?? 1).toFixed(1));
+  }
+
+  fillSettingsForm(s) {
+    const cfg = mergeGameSettings(s);
+    const setVal = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.value = v ?? "";
+    };
+    const setChk = (id, v) => {
+      const el = document.getElementById(id);
+      if (el) el.checked = Boolean(v);
+    };
+
+    setVal("s-snd-shoot", cfg.sounds.shootUrl);
+    setVal("s-snd-heavy", cfg.sounds.heavyShootUrl);
+    setVal("s-snd-explosion", cfg.sounds.explosionUrl);
+    setVal("s-snd-miss", cfg.sounds.missUrl);
+    setVal("s-snd-skill", cfg.sounds.skillUrl);
+    setVal("s-snd-pickup", cfg.sounds.pickupUrl);
+
+    setVal("s-proj-cannon", cfg.projectiles.cannonUrl);
+    setVal("s-proj-cluster", cfg.projectiles.clusterUrl);
+    setVal("s-proj-laser", cfg.projectiles.laserUrl);
+    setVal("s-proj-skill", cfg.projectiles.skillUrl);
+    setVal("s-proj-ss", cfg.projectiles.ssUrl);
+    setVal("s-proj-barrage", cfg.projectiles.barrageUrl);
+    setVal("s-proj-scale", cfg.projectiles.scale ?? 1.0);
+
+    setVal("s-vfx-explosionUrl", cfg.vfx.explosionUrl);
+    setVal("s-vfx-explosionColor", cfg.vfx.explosionColor || "#fb923c");
+    setVal("s-vfx-trailColor", cfg.vfx.trailColor);
+    setVal("s-vfx-intensity", cfg.vfx.intensity ?? 1.0);
+    setChk("s-vfx-shake", cfg.vfx.screenShake);
+
+    setVal("s-env-bgUrl", cfg.environment.customBgUrl);
+    setVal("s-env-structureUrl", cfg.environment.customStructureUrl);
+    setVal("s-env-skyTop", cfg.environment.skyTopColor);
+    setVal("s-env-skyBottom", cfg.environment.skyBottomColor);
+    setVal("s-env-groundTop", cfg.environment.groundTopColor);
+    setVal("s-env-groundDeep", cfg.environment.groundDeepColor);
+    setVal("s-env-rimColor", cfg.environment.rimColor);
+    setVal("s-env-hazardOverride", cfg.environment.hazardOverride || "auto");
+    setVal("s-env-hazardColor", cfg.environment.hazardColor);
+    setChk("s-env-showStructure", cfg.environment.showStructure);
+    setChk("s-env-showWeather", cfg.environment.showWeatherParticles);
+    this.updateSliderLabels();
+  }
+
+  readSettingsForm() {
+    const str = (id) => (document.getElementById(id)?.value || "").trim();
+    const num = (id, def) => {
+      const v = Number(document.getElementById(id)?.value);
+      return Number.isFinite(v) ? v : def;
+    };
+    const chk = (id, def = true) => {
+      const el = document.getElementById(id);
+      return el ? Boolean(el.checked) : def;
+    };
+
+    return mergeGameSettings({
+      sounds: {
+        shootUrl: str("s-snd-shoot"),
+        heavyShootUrl: str("s-snd-heavy"),
+        explosionUrl: str("s-snd-explosion"),
+        missUrl: str("s-snd-miss") || "./miss-fart.mp3",
+        skillUrl: str("s-snd-skill"),
+        pickupUrl: str("s-snd-pickup")
+      },
+      projectiles: {
+        cannonUrl: str("s-proj-cannon"),
+        clusterUrl: str("s-proj-cluster"),
+        laserUrl: str("s-proj-laser"),
+        skillUrl: str("s-proj-skill"),
+        ssUrl: str("s-proj-ss"),
+        barrageUrl: str("s-proj-barrage"),
+        scale: num("s-proj-scale", 1.0)
+      },
+      vfx: {
+        explosionUrl: str("s-vfx-explosionUrl"),
+        explosionColor: str("s-vfx-explosionColor") || "#fb923c",
+        trailColor: str("s-vfx-trailColor"),
+        intensity: num("s-vfx-intensity", 1.0),
+        screenShake: chk("s-vfx-shake", true)
+      },
+      environment: {
+        customBgUrl: str("s-env-bgUrl"),
+        customStructureUrl: str("s-env-structureUrl"),
+        skyTopColor: str("s-env-skyTop"),
+        skyBottomColor: str("s-env-skyBottom"),
+        groundTopColor: str("s-env-groundTop"),
+        groundDeepColor: str("s-env-groundDeep"),
+        rimColor: str("s-env-rimColor"),
+        hazardOverride: str("s-env-hazardOverride") || "auto",
+        hazardColor: str("s-env-hazardColor"),
+        showStructure: chk("s-env-showStructure", true),
+        showWeatherParticles: chk("s-env-showWeather", true)
+      }
+    });
+  }
+
+  async saveSettingsFromForm() {
+    try {
+      this.settings = await saveGameSettings(this.readSettingsForm());
+      this.showToast("💾 บันทึกเสียง กระสุน เอฟเฟกต์ และฉากลง Firebase เรียบร้อย!");
+    } catch (err) {
+      this.showToast("บันทึกไม่สำเร็จ: " + err.message);
+    }
   }
 
   previewLoop(ts) {
