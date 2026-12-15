@@ -24,7 +24,7 @@ import {
 } from "./firebase-config.js";
 
 export const MAX_ACTIVE_ROOMS = 20;
-export const ROOM_TTL_MS = 5 * 60 * 1000; // ลบห้องที่อยู่เกิน 5 นาทีอัตโนมัติ
+export const ROOM_TTL_MS = 10 * 60 * 1000; // ลบห้องที่อยู่เกิน 10 นาทีอัตโนมัติ
 
 function isRoomStale(r, now = Date.now()) {
   if (!r || !r.roomId) return true;
@@ -407,6 +407,14 @@ export class MultiplayerManager {
     if (!this.available || !this.roomId || !this.isHost) return;
     update(ref(db, `rooms/${this.roomId}`), {
       hazardY: Number(hazardY.toFixed(1)),
+      updatedAtMs: Date.now()
+    }).catch(() => {});
+  }
+
+  syncCraters(craters) {
+    if (!this.available || !this.roomId || !Array.isArray(craters)) return;
+    update(ref(db, `rooms/${this.roomId}`), {
+      craters,
       updatedAtMs: Date.now()
     }).catch(() => {});
   }
