@@ -35,6 +35,7 @@ import { GameRenderer, drawLayeredChibi, renderPortraitDisplay } from "./rendere
 import { HeadStudioController, loadActiveReactionHeads } from "./head-studio.js";
 import {
   MultiplayerManager,
+  MAX_ACTIVE_ROOMS,
   fetchLeaderboard,
   submitLeaderboardEntry
 } from "./multiplayer.js";
@@ -210,8 +211,10 @@ class ChibiGunboundApp {
     this.battleElapsed = 0;
     this.hazardWarned60 = false;
     this.hazardWarned120 = false;
-    this.hazardY = WORLD_HEIGHT - 10;
-    this.hazardTargetY = WORLD_HEIGHT - 10;
+    this.hazardY = WORLD_HEIGHT - 6;
+    this.remoteHazardY = WORLD_HEIGHT - 6;
+    this.lastHazardSyncTs = 0;
+    this.activeMatchId = null;
 
     // Runtime state
     this.mode = "lobby"; // 'lobby' | 'single' | 'hotseat' | 'multiplayer'
@@ -316,6 +319,29 @@ class ChibiGunboundApp {
   }
 
   /**
+   * รีเซ็ตสถานะรันไทม์ทั้งหมดของสนามรบ ป้องกันผลแพ้/ชนะหรือระดับน้ำจากด่านเก่าค้างข้ามแมตช์
+   */
+  resetBattleRuntimeState() {
+    this.phase = "idle";
+    this.battleElapsed = 0;
+    this.hazardWarned60 = false;
+    this.hazardWarned120 = false;
+    this.hazardY = WORLD_HEIGHT - 6;
+    this.remoteHazardY = WORLD_HEIGHT - 6;
+    this.lastHazardSyncTs = 0;
+    this.projectiles = [];
+    this.particles = [];
+    this.floatingTexts = [];
+    this.supplyDrops = [];
+    this.currentShotHitAny = false;
+    this.lastShooterId = null;
+    this.isCharging = false;
+    this.chargeRatio = 0;
+    const modal = document.getElementById("battle-result-modal");
+    modal?.classList.add("hidden");
+  }
+
+  /**
    * สุ่มฉากพื้นหลังและสภาพภูมิอากาศใหม่ทุกครั้งที่เริ่มแมตช์ พร้อมรีเซ็ตเวลาน้ำขึ้น 3 นาที (180 วินาที)
    */
   rollRandomEnvironment() {
@@ -323,11 +349,8 @@ class ChibiGunboundApp {
     const randWeather = WEATHER_TYPES[Math.floor(Math.random() * WEATHER_TYPES.length)];
     this.activeThemeId = randTheme.id;
     this.activeWeatherId = randWeather.id;
-    this.battleElapsed = 0;
-    this.hazardWarned60 = false;
-    this.hazardWarned120 = false;
-    this.hazardY = WORLD_HEIGHT - 10;
-    this.hazardTargetY = WORLD_HEIGHT - 10;
+    this.activeMatchId = null;
+    this.resetBattleRuntimeState();
   }
 
   // =========================================================================
@@ -542,10 +565,21 @@ class ChibiGunboundApp {
   }
 
   renderOnlineRooms(rooms) {
+    const countEl = document.getElementById("online-room-count");
+    const activeCount = Array.isArray(rooms) ? rooms.length : 0;
+    if (countEl) countEl.textContent = `${activeCount}`;
+
+    const createBtn = document.getElementById("btn-create-room");
+    if (createBtn) {
+      const full = activeCount >= MAX_ACTIVE_ROOMS;
+      createBtn.disabled = full;
+      createBtn.textContent = full ? `ห้องเต็ม (${MAX_ACTIVE_ROOMS}/${MAX_ACTIVE_ROOMS})` : "สร้างห้องออนไลน์";
+    }
+
     const el = document.getElementById("online-rooms-list");
     if (!el) return;
     if (!rooms || rooms.length === 0) {
-      el.innerHTML = `<div class="muted-msg">ยังไม่มีห้องออนไลน์ กด "สร้างห้องออนไลน์" เพื่อเปิดห้องดวลได้เลย!</div>`;
+      el.innerHTML = `<div class="muted-msg">ยังไม่มีห้องออนไลน์ กด "สร้างห้องออนไลน์" เพื่อเปิดห้องดวลได้เลย! (จำกัดสูงสุด ${MAX_ACTIVE_ROOMS} ห้อง)</div>`;
       return;
     }
     el.innerHTML = "";
@@ -624,7 +658,11 @@ class ChibiGunboundApp {
     document.getElementById("btn-room-start")?.addEventListener("click", async () => {
       if (!this.activeOnlineRoom) return;
       try {
-        await this.mp.startRoomBattle(this.activeOnlineRoom);
+        this.rollRandomEnvironment();
+        await this.mp.startRoomBattle(this.activeOnlineRoom, {
+          themeId: this.activeThemeId,
+          weatherId: this.activeWeatherId
+        });
       } catch (err) {
         this.showToast(err.message);
       }
@@ -632,6 +670,7 @@ class ChibiGunboundApp {
     document.getElementById("btn-room-leave")?.addEventListener("click", async () => {
       await this.mp.leaveRoom();
       this.activeOnlineRoom = null;
+      this.activeMatchId = null;
       document.getElementById("room-waiting-box")?.classList.add("hidden");
     });
 
@@ -764,16 +803,24 @@ class ChibiGunboundApp {
       }
 
       if (room.status === "playing") {
-        if (this.mode !== "multiplayer") {
+        // หากเป็น matchId ใหม่ หรือเพิ่งเข้าฉากสู้ ให้รีเซ็ตด่านใหม่ทั้งหมด 100% ไม่เก็บผลจากด่านเก่า!
+        if (this.mode !== "multiplayer" || (room.matchId && room.matchId !== this.activeMatchId)) {
           this.startMultiplayerBattle(room);
         } else {
           this.applyMultiplayerRoomSync(room);
         }
-      } else if (room.status === "ended" && this.mode === "multiplayer" && this.phase !== "ended") {
+      } else if (
+        room.status === "ended" &&
+        this.mode === "multiplayer" &&
+        this.phase !== "ended" &&
+        (!room.matchId || room.matchId === this.activeMatchId) &&
+        room.winnerTeam !== null &&
+        room.winnerTeam !== undefined
+      ) {
         this.applyMultiplayerRoomSync(room);
         const myUnit = this.units.find((u) => u.id === this.mp.playerId);
-        const won = myUnit && room.winnerTeam === myUnit.team;
-        this.finishBattle(won);
+        const won = Boolean(myUnit && room.winnerTeam === myUnit.team);
+        this.finishBattle(won, room.winnerTeam);
       }
     });
   }
@@ -862,13 +909,17 @@ class ChibiGunboundApp {
       document.exitFullscreen().catch(() => {});
     }
     if (this.mode === "multiplayer") {
-      this.mp.leaveRoom();
+      if (this.phase === "ended") {
+        this.mp.destroyCurrentRoom();
+      } else {
+        this.mp.leaveRoom();
+      }
+      this.activeOnlineRoom = null;
+      this.activeMatchId = null;
+      document.getElementById("room-waiting-box")?.classList.add("hidden");
     }
     this.mode = "lobby";
-    this.phase = "idle";
-    this.projectiles = [];
-    this.particles = [];
-    this.floatingTexts = [];
+    this.resetBattleRuntimeState();
     this.supplyDrops = [];
     this.currentShotHitAny = false;
     this.lastShooterId = null;
@@ -901,7 +952,7 @@ class ChibiGunboundApp {
       team: 0,
       isAI: false,
       isLocalControl: true,
-      x: 205,
+      x: 185,
       angle: 52,
       facing: 1,
       headUrl: this.reactionHeads.urls.idle,
@@ -914,7 +965,7 @@ class ChibiGunboundApp {
       team: 1,
       isAI: true,
       isLocalControl: false,
-      x: 915,
+      x: 935,
       angle: 52,
       facing: -1,
       headUrl:
@@ -959,7 +1010,7 @@ class ChibiGunboundApp {
       name: this.profile.name,
       team: 0,
       isLocalControl: true,
-      x: 205,
+      x: 185,
       angle: 52,
       facing: 1,
       headUrl: this.reactionHeads.urls.idle,
@@ -972,7 +1023,7 @@ class ChibiGunboundApp {
       name: "CyberBot",
       team: 1,
       isLocalControl: true,
-      x: 915,
+      x: 935,
       angle: 52,
       facing: -1,
       headUrl: createDefaultHeadDataUrl({ hair: "#dc2626", accessory: "horns" })
@@ -997,13 +1048,18 @@ class ChibiGunboundApp {
   }
 
   startMultiplayerBattle(room) {
+    this.reactionHeads = loadActiveReactionHeads();
+    this.resetBattleRuntimeState();
     this.mode = "multiplayer";
     this.currentMonster = null;
+    this.activeMatchId = room.matchId || "m_live";
+    this.mp.lastProcessedShotId = null;
     this.turnNumber = room.turnNumber || 1;
     if (room.themeId) this.activeThemeId = room.themeId;
     if (room.weatherId) this.activeWeatherId = room.weatherId;
-    this.hazardY = WORLD_HEIGHT - 22;
-    this.hazardTargetY = room.hazardTargetY || WORLD_HEIGHT - 22;
+    const initHazard = typeof room.hazardY === "number" ? room.hazardY : WORLD_HEIGHT - 6;
+    this.hazardY = initHazard;
+    this.remoteHazardY = initHazard;
 
     this.terrain = new TerrainMap(
       room.mapSeed || 101,
@@ -1032,9 +1088,9 @@ class ChibiGunboundApp {
           team: p.team ?? 0,
           isAI: false,
           isLocalControl: p.id === this.mp.playerId,
-          x: p.x ?? (p.team === 0 ? 250 : 1010),
+          x: p.x ?? (p.team === 0 ? 190 : 930),
           facing: p.facing ?? (p.team === 0 ? 1 : -1),
-          angle: p.angle ?? 45,
+          angle: p.angle ?? 52,
           headUrl: p.headUrl,
           reactionHeads: p.reactionHeads
         }
@@ -1042,6 +1098,17 @@ class ChibiGunboundApp {
     });
 
     this.placeUnitsOnSurface();
+    // ซิงก์ตำแหน่ง y บนยอดเนินเริ่มต้นของตัวเองขึ้น Firebase ทันที
+    const me = this.units.find((u) => u.id === this.mp.playerId);
+    if (me) {
+      this.mp.syncMyUnitState({
+        x: Math.round(me.x),
+        y: Math.round(me.y),
+        hp: me.maxHp,
+        alive: true,
+        hitCount: 0
+      });
+    }
     this.turnOrder = room.turnOrder || this.units.map((u) => u.id);
     this.turnIndex = room.turnIndex || 0;
     this.wind = room.wind || 0;
@@ -1067,8 +1134,8 @@ class ChibiGunboundApp {
     if (room.weatherId && room.weatherId !== this.activeWeatherId) {
       this.activeWeatherId = room.weatherId;
     }
-    if (typeof room.hazardTargetY === "number") {
-      this.hazardTargetY = room.hazardTargetY;
+    if (typeof room.hazardY === "number") {
+      this.remoteHazardY = room.hazardY;
     }
     this.terrain.syncCraters(room.craters || []);
 
@@ -1078,12 +1145,15 @@ class ChibiGunboundApp {
       if (!rp) continue;
       if (unit.id !== this.mp.playerId) {
         if (typeof rp.x === "number") unit.x = rp.x;
-        if (typeof rp.y === "number") unit.y = rp.y;
+        if (typeof rp.y === "number" && rp.y > 40 && rp.y < WORLD_HEIGHT + 25) {
+          unit.y = rp.y;
+        }
         if (typeof rp.facing === "number") unit.facing = rp.facing;
         if (typeof rp.angle === "number") unit.angle = rp.angle;
         if (rp.reaction) unit.reaction = rp.reaction;
       }
-      if (this.phase !== "firing") {
+      // ป้องกันค่า hp=0/alive=false ค้างจากเสี้ยววินาทีแรกตอนเริ่มเกมใหม่
+      if (this.phase !== "firing" && this.battleElapsed > 0.8) {
         if (typeof rp.hp === "number") unit.hp = rp.hp;
         if (typeof rp.hitCount === "number") unit.hitCount = rp.hitCount;
         if (typeof rp.alive === "boolean") unit.alive = rp.alive;
@@ -1771,6 +1841,17 @@ class ChibiGunboundApp {
     } else if (this.mode === "hotseat") {
       bonusMsg = winnerTeam === 0 ? "TEAM ALPHA เป็นฝ่ายชนะ!" : "TEAM BETA เป็นฝ่ายชนะ!";
     } else if (this.mode === "multiplayer") {
+      // ซิงก์ผลจบแมตช์ขึ้น Firebase ทันทีและสั่งลบห้องอัตโนมัติไม่ให้ห้องค้างสะสม
+      if (this.mp.roomId && (this.mp.isHost || this.lastShooterId === this.mp.playerId)) {
+        this.mp.commitTurnResult({
+          units: this.units,
+          craters: this.terrain?.craters || [],
+          nextTurnIndex: this.turnIndex,
+          nextWind: this.wind,
+          hazardY: this.hazardY,
+          winnerTeam
+        }).catch(() => {});
+      }
       if (playerWon) {
         const { profile } = grantExpToProfile(this.profile, 180);
         profile.wins = (profile.wins || 0) + 1;
@@ -1834,7 +1915,7 @@ class ChibiGunboundApp {
           craters: this.terrain.craters,
           nextTurnIndex: nextIndex,
           nextWind,
-          hazardTargetY: Math.round(this.hazardY),
+          hazardY: this.hazardY,
           winnerTeam
         });
       }
@@ -1875,17 +1956,29 @@ class ChibiGunboundApp {
       this.shakeAmount = Math.max(0, this.shakeAmount - dt * 36);
     }
 
-    // ระบบน้ำ/ลาวาค่อยๆ สูงขึ้นอย่างต่อเนื่องโดยใช้เวลา ~3 นาที (180 วินาที) จึงจะท่วมถึงพื้นที่หลัก!
-    const HAZARD_START_Y = WORLD_HEIGHT - 10; // 550 (ขอบล่างสุด)
-    const HAZARD_MAX_Y = 342; // ท่วมแอ่งซ้าย-ขวาเมื่อครบ 3 นาที (เหลือยอดเนินกลาง)
-    const HAZARD_DURATION_SEC = 180; // 3 นาทีเต็ม
+    // ระบบน้ำ/ลาวา: พัก 25 วินาทีแรกที่ขอบล่างสุด แล้วค่อยๆ เอ่อขึ้นช้าๆ ใช้เวลาเต็ม 3 นาที (180s)
+    // และในโหมด Multiplayer จะซิงก์ค่า hazardY เดียวกันจาก Host 100% ทำให้ระดับน้ำทุกเครื่องเท่ากันเป๊ะ!
+    const HAZARD_START_Y = WORLD_HEIGHT - 6; // 554 (ขอบล่างสุด)
+    const HAZARD_MAX_Y = 324;
+    const HAZARD_GRACE_SEC = 25;
+    const HAZARD_DURATION_SEC = 180;
     if (this.phase !== "ended") {
       this.battleElapsed += dt;
     }
-    const floodProgress = Math.min(1, this.battleElapsed / HAZARD_DURATION_SEC);
+    const riseElapsed = Math.max(0, this.battleElapsed - HAZARD_GRACE_SEC);
+    const floodProgress = Math.min(1, riseElapsed / HAZARD_DURATION_SEC);
     const computedHazardY = HAZARD_START_Y - floodProgress * (HAZARD_START_Y - HAZARD_MAX_Y);
-    if (this.mode === "multiplayer" && !this.mp.isHost) {
-      this.hazardY = Math.min(computedHazardY, this.hazardTargetY);
+
+    if (this.mode === "multiplayer") {
+      if (this.mp.isHost) {
+        this.hazardY = computedHazardY;
+        if (this.time - this.lastHazardSyncTs > 0.7) {
+          this.lastHazardSyncTs = this.time;
+          this.mp.syncHazardLevel(this.hazardY);
+        }
+      } else {
+        this.hazardY += (this.remoteHazardY - this.hazardY) * Math.min(1, dt * 6);
+      }
     } else {
       this.hazardY = computedHazardY;
     }
@@ -2253,7 +2346,12 @@ class ChibiGunboundApp {
       const th = this.getActiveTheme();
       const wt = this.getActiveWeather();
       const hz = this.getActiveHazard();
-      const floodPct = Math.min(100, Math.round((this.battleElapsed / 180) * 100));
+      const startY = WORLD_HEIGHT - 6;
+      const maxY = 324;
+      const floodPct = Math.max(
+        0,
+        Math.min(100, Math.round(((startY - this.hazardY) / (startY - maxY)) * 100))
+      );
       envPill.textContent = `${th.icon} ${th.name} • ${wt.name} • ${hz.icon} ${hz.name} ${floodPct}%`;
     }
 
