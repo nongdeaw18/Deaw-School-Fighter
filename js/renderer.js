@@ -483,6 +483,7 @@ export class GameRenderer {
     this.height = WORLD_HEIGHT;
     this.viewHeight = WORLD_HEIGHT;
     this.cameraTopY = 0;
+    this.customSettings = null;
     this.canvas.width = this.width;
     this.canvas.height = this.viewHeight;
 
@@ -510,6 +511,10 @@ export class GameRenderer {
       speed: 40 + (i % 5) * 28,
       drift: (Math.random() - 0.5) * 24
     }));
+  }
+
+  setCustomSettings(settings) {
+    this.customSettings = settings || null;
   }
 
   /**
@@ -566,11 +571,17 @@ export class GameRenderer {
     this.syncViewport(projectiles);
 
     // 1. วาดพื้นหลังท้องฟ้าเต็มจอเสมอก่อนเลื่อนกล้อง
+    const envCfg = this.customSettings?.environment || {};
     const sky = ctx.createLinearGradient(0, 0, 0, this.viewHeight);
-    sky.addColorStop(0, terrain.theme.skyTop);
-    sky.addColorStop(1, terrain.theme.skyBottom);
+    sky.addColorStop(0, envCfg.skyTopColor || terrain.theme.skyTop);
+    sky.addColorStop(1, envCfg.skyBottomColor || terrain.theme.skyBottom);
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, this.width, this.viewHeight);
+
+    const customBgImg = envCfg.customBgUrl ? getCachedImage(envCfg.customBgUrl) : null;
+    if (customBgImg) {
+      ctx.drawImage(customBgImg, 0, 0, this.width, this.viewHeight);
+    }
 
     ctx.save();
     ctx.translate(0, -this.cameraTopY);
@@ -581,14 +592,28 @@ export class GameRenderer {
       );
     }
 
-    // 1.5 ดวงดาว + ดวงจันทร์/สุริยุปราคา + ภูเขาเงาด้านหลัง
-    this.drawCosmicSky(ctx, terrain.theme, wind, time, true);
+    // 1.5 ดวงดาว + ดวงจันทร์/สุริยุปราคา + ภูเขาเงาด้านหลัง (ข้ามถ้าใส่รูปพื้นหลังเอง)
+    if (!customBgImg) {
+      this.drawCosmicSky(ctx, terrain.theme, wind, time, true);
+    }
 
     // 2. อนุภาคสภาพอากาศด้านหลัง (ฝน / หิมะ / ละอองไฟ)
-    this.drawWeatherVFX(ctx, weather, wind, time, 0.55);
+    if (envCfg.showWeatherParticles !== false) {
+      this.drawWeatherVFX(ctx, weather, wind, time, 0.55);
+    }
 
     // 3. ภูมิประเทศทำลายได้ขอบนีออน (Destructible Terrain)
     ctx.drawImage(terrain.canvas, 0, 0);
+
+    // 3.5 รูปสิ่งปลูกสร้างตรงกลางด่านแบบกำหนดเอง (ถ้าตั้งค่าใน Dashboard)
+    if (envCfg.showStructure !== false && envCfg.customStructureUrl) {
+      const structImg = getCachedImage(envCfg.customStructureUrl);
+      if (structImg) {
+        const cx = this.width * 0.5;
+        const groundY = terrain.findSurfaceY(cx, 8);
+        ctx.drawImage(structImg, cx - 70, groundY - 120, 140, 120);
+      }
+    }
 
     // 4. เส้นเล็งสีเหลืองประ + จุดปลายทาง (เหมือนภาพต้นแบบเป๊ะ!)
     if (trajectoryPoints && trajectoryPoints.length > 1) {
@@ -649,8 +674,16 @@ export class GameRenderer {
     // 7. เอฟเฟกต์ระเบิด
     for (const pt of particles) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
-      if (pt.type === "ring") {
+      const alpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.globalAlpha = alpha;
+      if (pt.type === "image" && pt.imageUrl) {
+        const expImg = getCachedImage(pt.imageUrl);
+        if (expImg) {
+          const prog = 1 - alpha;
+          const sz = (pt.maxRadius || 60) * (0.7 + prog * 1.1);
+          ctx.drawImage(expImg, pt.x - sz, pt.y - sz, sz * 2, sz * 2);
+        }
+      } else if (pt.type === "ring") {
         ctx.strokeStyle = pt.color;
         ctx.lineWidth = pt.size;
         ctx.beginPath();
@@ -666,7 +699,9 @@ export class GameRenderer {
     }
 
     // 8. อนุภาคสภาพอากาศด้านหน้าบางส่วน
-    this.drawWeatherVFX(ctx, weather, wind, time, 0.35);
+    if (envCfg.showWeatherParticles !== false) {
+      this.drawWeatherVFX(ctx, weather, wind, time, 0.35);
+    }
 
     // 9. ตัวเลขดาเมจลอย
     for (const ft of floatingTexts) {
@@ -1082,19 +1117,37 @@ export class GameRenderer {
     ctx.translate(p.x, p.y);
     ctx.rotate(Math.atan2(p.vy, p.vx));
 
-    const r = p.shotType === "ss" ? 10 : 6.5;
-    ctx.shadowColor = p.color || "#fde047";
-    ctx.shadowBlur = 10;
-    ctx.fillStyle = p.color || "#fde047";
-    ctx.beginPath();
-    ctx.ellipse(0, 0, r * 1.35, r * 0.88, 0, 0, Math.PI * 2);
-    ctx.fill();
+    const projCfg = this.customSettings?.projectiles || {};
+    const slotKeyMap = {
+      cannon: projCfg.cannonUrl,
+      cluster: projCfg.clusterUrl,
+      laser: projCfg.laserUrl,
+      skill: projCfg.skillUrl,
+      ss: projCfg.ssUrl,
+      barrage: projCfg.barrageUrl
+    };
+    const bulletUrl = p.customBulletUrl || slotKeyMap[p.weaponKey] || "";
+    const bulletImg = bulletUrl ? getCachedImage(bulletUrl) : null;
+    const bulletScale = Number(projCfg.scale || 1.0);
 
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = "#ffffff";
-    ctx.beginPath();
-    ctx.arc(1.5, 0, r * 0.4, 0, Math.PI * 2);
-    ctx.fill();
+    if (bulletImg) {
+      const sz = (p.shotType === "ss" ? 40 : 28) * bulletScale;
+      ctx.drawImage(bulletImg, -sz / 2, -sz / 2, sz, sz);
+    } else {
+      const r = (p.shotType === "ss" ? 10 : 6.5) * bulletScale;
+      ctx.shadowColor = p.color || "#fde047";
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = p.color || "#fde047";
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.35, r * 0.88, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(1.5, 0, r * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 }

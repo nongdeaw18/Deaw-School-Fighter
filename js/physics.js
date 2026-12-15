@@ -25,12 +25,19 @@ export function createSeededRandom(seed) {
 }
 
 export class TerrainMap {
-  constructor(seed = 101, themeIndex = 0) {
+  constructor(seed = 101, themeIndex = 0, envOverride = null) {
     this.width = WORLD_WIDTH;
     this.height = WORLD_HEIGHT;
     this.seed = seed;
     this.themeIndex = themeIndex % MAP_THEMES.length;
-    this.theme = MAP_THEMES[this.themeIndex];
+    const baseTheme = MAP_THEMES[this.themeIndex];
+    this.envOverride = envOverride || {};
+    this.theme = {
+      ...baseTheme,
+      ...(this.envOverride.groundTopColor ? { groundTop: this.envOverride.groundTopColor } : {}),
+      ...(this.envOverride.groundDeepColor ? { deepColor: this.envOverride.groundDeepColor } : {}),
+      ...(this.envOverride.rimColor ? { rimColor: this.envOverride.rimColor } : {})
+    };
 
     this.canvas = document.createElement("canvas");
     this.canvas.width = this.width;
@@ -139,13 +146,14 @@ export class TerrainMap {
     ctx.stroke();
     ctx.restore();
 
-    // 3. สร้างสิ่งปลูกสร้างทำลายได้ตรงกลางด่าน (ปราสาท / บ้านหอคอย / กำแพงก้อนอิฐ)
-    // บังคับให้ผู้เล่นต้องยิงวิถีโค้งข้าม หรือยิงถล่มอิฐให้พังทลาย!
+    // 3. สร้างสิ่งปลูกสร้างทำลายได้ตรงกลางด่าน (ถ้าไม่ได้ปิดหรือใส่รูปเองจาก Dashboard)
     const types = ["castle", "bricks", "house", "fortress"];
     this.structureType = types[Math.floor(rng() * types.length)];
-    const centerX = Math.round(this.width * 0.5);
-    const groundCenterY = heights[centerX];
-    this.drawDestructibleCenterStructure(ctx, centerX, groundCenterY, this.structureType, rng);
+    if (this.envOverride?.showStructure !== false && !this.envOverride?.customStructureUrl) {
+      const centerX = Math.round(this.width * 0.5);
+      const groundCenterY = heights[centerX];
+      this.drawDestructibleCenterStructure(ctx, centerX, groundCenterY, this.structureType, rng);
+    }
 
     this.craters = [];
     this.refreshAlphaBuffer();

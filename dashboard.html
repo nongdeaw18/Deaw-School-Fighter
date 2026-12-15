@@ -44,9 +44,10 @@
     <nav class="dash-tabs">
       <button type="button" class="dash-tab active" data-entity-tab="players">🚀 Players / ยานจิบิ (game_data/players)</button>
       <button type="button" class="dash-tab" data-entity-tab="monsters">👑 Monsters &amp; Bosses (game_data/monsters)</button>
+      <button type="button" class="dash-tab" data-entity-tab="settings">🎨 เสียง, กระสุน, เอฟเฟกต์ &amp; ฉาก</button>
     </nav>
 
-    <main class="dash-grid">
+    <main id="dash-grid-entities" class="dash-grid">
       <!-- Left List Panel -->
       <aside class="panel list-panel">
         <div class="list-toolbar">
@@ -193,6 +194,28 @@
                 <input id="upload-sprite" type="file" accept="image/*" hidden />
               </label>
             </div>
+
+            <div class="section-label">เสียงและกระสุนประจำตัวละครนี้ (ไม่บังคับ — เว้นว่างเพื่อใช้ค่ากลางของเกม)</div>
+            <div class="asset-input-row">
+              <label>เสียงยิงประจำตัวละคร (MP3 / WAV / URL)
+                <input id="f-customShootSoundUrl" type="text" placeholder="ว่างไว้เพื่อใช้เสียงยิงมาตรฐาน" />
+              </label>
+              <label class="btn btn-outline btn-sm upload-btn">
+                🔊 อัปโหลดเสียง
+                <input id="upload-char-sound" type="file" accept="audio/*" hidden />
+              </label>
+              <button type="button" class="btn btn-outline btn-sm upload-btn" data-test-audio="f-customShootSoundUrl">▶</button>
+            </div>
+
+            <div class="asset-input-row">
+              <label>รูปกระสุนประจำตัวละคร (PNG โปร่งใส ชี้ขวา)
+                <input id="f-customBulletUrl" type="text" placeholder="ว่างไว้เพื่อใช้รูปกระสุนมาตรฐาน" />
+              </label>
+              <label class="btn btn-outline btn-sm upload-btn">
+                🚀 อัปโหลดกระสุน
+                <input id="upload-char-bullet" type="file" accept="image/*" hidden />
+              </label>
+            </div>
           </form>
 
           <!-- Live HeadTransform Preview Box -->
@@ -219,6 +242,190 @@
         </div>
       </section>
     </main>
+
+    <!-- Settings Tab: Sounds, Bullets, VFX & Environment Elements -->
+    <section id="settings-panel" class="panel settings-panel hidden">
+      <div class="editor-top">
+        <h2>🎨 ปรับแต่งเสียง กระสุน เอฟเฟกต์ และฉากในเกม (<code>game_data/settings</code>)</h2>
+        <div class="editor-top-btns">
+          <button id="btn-reset-settings" type="button" class="btn btn-outline btn-sm">🔄 รีเซ็ตค่าเริ่มต้น</button>
+          <button id="btn-save-settings" type="button" class="btn btn-primary btn-sm">💾 บันทึกการตั้งค่าทั้งหมด</button>
+        </div>
+      </div>
+
+      <div class="settings-grid">
+        <!-- 1. Sound FX -->
+        <div class="settings-card">
+          <h3>🔊 เสียงเอฟเฟกต์ในเกม (MP3 / WAV / URL)</h3>
+          <div class="asset-input-row">
+            <label>เสียงยิงปกติ (Shoot)
+              <input id="s-snd-shoot" type="text" placeholder="ค่าเริ่มต้น: เสียงสังเคราะห์ปืน" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="audio/*" data-upload-target="s-snd-shoot" data-folder="sounds" hidden /></label>
+            <button type="button" class="btn btn-outline btn-sm upload-btn" data-test-audio="s-snd-shoot">▶</button>
+          </div>
+          <div class="asset-input-row">
+            <label>เสียงยิงหนัก / ท่าไม้ตาย SS
+              <input id="s-snd-heavy" type="text" placeholder="ค่าเริ่มต้น: เสียงสังเคราะห์ปืนใหญ่" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="audio/*" data-upload-target="s-snd-heavy" data-folder="sounds" hidden /></label>
+            <button type="button" class="btn btn-outline btn-sm upload-btn" data-test-audio="s-snd-heavy">▶</button>
+          </div>
+          <div class="asset-input-row">
+            <label>เสียงระเบิดโดนเป้า (Explosion)
+              <input id="s-snd-explosion" type="text" placeholder="ค่าเริ่มต้น: เสียงระเบิดมาตรฐาน" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="audio/*" data-upload-target="s-snd-explosion" data-folder="sounds" hidden /></label>
+            <button type="button" class="btn btn-outline btn-sm upload-btn" data-test-audio="s-snd-explosion">▶</button>
+          </div>
+          <div class="asset-input-row">
+            <label>เสียงยิงพลาด (Miss)
+              <input id="s-snd-miss" type="text" placeholder="./miss-fart.mp3" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="audio/*" data-upload-target="s-snd-miss" data-folder="sounds" hidden /></label>
+            <button type="button" class="btn btn-outline btn-sm upload-btn" data-test-audio="s-snd-miss">▶</button>
+          </div>
+          <div class="asset-input-row">
+            <label>เสียงกดใช้สกิล (Skill)
+              <input id="s-snd-skill" type="text" placeholder="ค่าเริ่มต้น: เสียงชาร์จสกิล" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="audio/*" data-upload-target="s-snd-skill" data-folder="sounds" hidden /></label>
+            <button type="button" class="btn btn-outline btn-sm upload-btn" data-test-audio="s-snd-skill">▶</button>
+          </div>
+          <div class="asset-input-row">
+            <label>เสียงเก็บของดรอป (Pickup)
+              <input id="s-snd-pickup" type="text" placeholder="ค่าเริ่มต้น: เสียงเก็บกล่อง" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="audio/*" data-upload-target="s-snd-pickup" data-folder="sounds" hidden /></label>
+            <button type="button" class="btn btn-outline btn-sm upload-btn" data-test-audio="s-snd-pickup">▶</button>
+          </div>
+        </div>
+
+        <!-- 2. Bullet Sprites -->
+        <div class="settings-card">
+          <h3>🚀 รูปกระสุนทั้ง 6 อาวุธ (PNG โปร่งใส หันขวา ➜)</h3>
+          <div class="asset-input-row">
+            <label>1. กระสุนปกติ (Cannon)
+              <input id="s-proj-cannon" type="text" placeholder="ว่างไว้เพื่อใช้ลูกไฟมาตรฐาน" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="image/*" data-upload-target="s-proj-cannon" data-folder="bullets" hidden /></label>
+          </div>
+          <div class="asset-input-row">
+            <label>2. กระสุนแตกกระจาย (Cluster)
+              <input id="s-proj-cluster" type="text" placeholder="ว่างไว้เพื่อใช้ค่ามาตรฐาน" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="image/*" data-upload-target="s-proj-cluster" data-folder="bullets" hidden /></label>
+          </div>
+          <div class="asset-input-row">
+            <label>3. กระสุนเจาะเกราะ (Laser)
+              <input id="s-proj-laser" type="text" placeholder="ว่างไว้เพื่อใช้ค่ามาตรฐาน" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="image/*" data-upload-target="s-proj-laser" data-folder="bullets" hidden /></label>
+          </div>
+          <div class="asset-input-row">
+            <label>4. กระสุนสกิล (Skill)
+              <input id="s-proj-skill" type="text" placeholder="ว่างไว้เพื่อใช้ค่ามาตรฐาน" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="image/*" data-upload-target="s-proj-skill" data-folder="bullets" hidden /></label>
+          </div>
+          <div class="asset-input-row">
+            <label>5. ท่าไม้ตาย (Mega SS)
+              <input id="s-proj-ss" type="text" placeholder="ว่างไว้เพื่อใช้ค่ามาตรฐาน" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="image/*" data-upload-target="s-proj-ss" data-folder="bullets" hidden /></label>
+          </div>
+          <div class="asset-input-row">
+            <label>6. ฝนดาวตก (Barrage)
+              <input id="s-proj-barrage" type="text" placeholder="ว่างไว้เพื่อใช้ค่ามาตรฐาน" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="image/*" data-upload-target="s-proj-barrage" data-folder="bullets" hidden /></label>
+          </div>
+          <label class="range-inline">ขนาดกระสุน (Scale: <span id="val-proj-scale">1.00</span>x)
+            <input id="s-proj-scale" type="range" min="0.5" max="2.2" step="0.05" value="1.0" />
+          </label>
+        </div>
+
+        <!-- 3. VFX & Explosions -->
+        <div class="settings-card">
+          <h3>💥 เอฟเฟกต์ระเบิด &amp; แสงวิถีกระสุน (VFX)</h3>
+          <div class="asset-input-row">
+            <label>รูปเอฟเฟกต์ระเบิด (PNG โปร่งใส)
+              <input id="s-vfx-explosionUrl" type="text" placeholder="ว่างไว้เพื่อใช้วงแหวนระเบิดมาตรฐาน" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="image/*" data-upload-target="s-vfx-explosionUrl" data-folder="vfx" hidden /></label>
+          </div>
+          <div class="form-row-2">
+            <label>สีแสงระเบิดหลัก
+              <input id="s-vfx-explosionColor" type="color" value="#fb923c" />
+            </label>
+            <label>สีหางกระสุน (เว้นว่าง/ดำสนิท=อัตโนมัติ)
+              <input id="s-vfx-trailColor" type="text" placeholder="เช่น #38bdf8 หรือว่างไว้" />
+            </label>
+          </div>
+          <label class="range-inline">ความหนาแน่นพาร์ติเคิล (<span id="val-vfx-intensity">1.0</span>x)
+            <input id="s-vfx-intensity" type="range" min="0.3" max="2.0" step="0.1" value="1.0" />
+          </label>
+          <label class="check-row">
+            <input id="s-vfx-shake" type="checkbox" checked /> เปิดใช้งานแรงสั่นสะเทือนหน้าจอเมื่อระเบิด (Screen Shake)
+          </label>
+        </div>
+
+        <!-- 4. Background & Map Elements -->
+        <div class="settings-card">
+          <h3>🌄 พื้นหลัง &amp; Element ในฉาก (Background &amp; Map)</h3>
+          <div class="asset-input-row">
+            <label>รูปพื้นหลังฉาก (Custom Background URL)
+              <input id="s-env-bgUrl" type="text" placeholder="ว่างไว้เพื่อสุ่มท้องฟ้าและภูเขาอัตโนมัติ" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="image/*" data-upload-target="s-env-bgUrl" data-folder="backgrounds" hidden /></label>
+          </div>
+          <div class="asset-input-row">
+            <label>รูปสิ่งปลูกสร้างตรงกลางด่าน (แทนปราสาท/บ้าน)
+              <input id="s-env-structureUrl" type="text" placeholder="ว่างไว้เพื่อสุ่มปราสาท/บ้าน/กำแพงอิฐ" />
+            </label>
+            <label class="btn btn-outline btn-sm upload-btn">📤<input type="file" accept="image/*" data-upload-target="s-env-structureUrl" data-folder="structures" hidden /></label>
+          </div>
+          <div class="form-row-3">
+            <label>สีท้องฟ้าบน (เว้นว่าง=สุ่ม)
+              <input id="s-env-skyTop" type="text" placeholder="#0f172a" />
+            </label>
+            <label>สีท้องฟ้าล่าง (เว้นว่าง=สุ่ม)
+              <input id="s-env-skyBottom" type="text" placeholder="#1e1b4b" />
+            </label>
+            <label>สีขอบเรืองแสงพื้นดิน (Rim)
+              <input id="s-env-rimColor" type="text" placeholder="#fb7185" />
+            </label>
+          </div>
+          <div class="form-row-2">
+            <label>สีพื้นดินบน (เว้นว่าง=สุ่ม)
+              <input id="s-env-groundTop" type="text" placeholder="#4c1d95" />
+            </label>
+            <label>สีพื้นดินลึก (เว้นว่าง=สุ่ม)
+              <input id="s-env-groundDeep" type="text" placeholder="#090d16" />
+            </label>
+          </div>
+          <div class="form-row-2">
+            <label>ชนิดน้ำ/ลาวาที่เอ่อขึ้น
+              <select id="s-env-hazardOverride">
+                <option value="auto">สุ่มตามฉากอัตโนมัติ (Auto)</option>
+                <option value="water">🌊 น้ำท่วมสูง (Flood)</option>
+                <option value="lava">🌋 ลาวาเดือด (Lava)</option>
+                <option value="acid">☣️ บึงกรดพิษ (Acid)</option>
+              </select>
+            </label>
+            <label>สีน้ำ/ลาวา (เว้นว่าง=อัตโนมัติ)
+              <input id="s-env-hazardColor" type="text" placeholder="เช่น #38bdf8 หรือว่างไว้" />
+            </label>
+          </div>
+          <label class="check-row">
+            <input id="s-env-showStructure" type="checkbox" checked /> แสดงสิ่งปลูกสร้างตรงกลางด่าน (Castle / House)
+          </label>
+          <label class="check-row">
+            <input id="s-env-showWeather" type="checkbox" checked /> แสดงเอฟเฟกต์สภาพอากาศ (ฝน / หิมะ / เถ้าถ่าน)
+          </label>
+        </div>
+      </div>
+    </section>
   </div>
 
   <script type="module" src="js/dashboard.js"></script>
