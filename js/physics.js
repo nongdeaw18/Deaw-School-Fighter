@@ -60,24 +60,29 @@ export class TerrainMap {
     const rng = createSeededRandom(this.seed);
     ctx.clearRect(0, 0, this.width, this.height);
 
-    // บังคับทุกด่านต้องไม่เป็นพื้นราบ! มีเนินเขาสูงกั้นตรงกลางและลอนคลื่นเสมอ เพื่อบังคับยิงวิถีโค้ง
-    const numAnchors = 14;
+    // ออกแบบภูมิประเทศ 3 ยอดเขา: เนินฝั่งซ้ายและเนินฝั่งขวาสูงขึ้นชัดเจน (หนีน้ำได้นานขึ้น!)
+    // คั่นด้วยร่องหุบเขา และมีภูเขากลาง + ปราสาท/ก้อนอิฐสูงสุดตรงกลางเพื่อบังคับยิงวิถีโค้งเสมอ
+    const numAnchors = 16;
     const anchors = [];
     for (let i = 0; i <= numAnchors; i++) {
       const t = i / numAnchors;
       const ax = t * this.width;
-      const distCenter = Math.abs(t - 0.5);
-      // เนินเขากลางสูงเด่นเสมอ (สูงกว่าแอ่งซ้าย-ขวา 105..135 px) + คลื่นเนินย่อยด้านข้าง
-      const centerRidge =
-        distCenter < 0.28 ? Math.pow(Math.cos((distCenter / 0.28) * (Math.PI / 2)), 0.85) * (108 + rng() * 28) : 0;
-      const sideHill = Math.sin(t * Math.PI * 3.5 + 0.6) * 26 + (rng() - 0.5) * 32;
-      let ay = 432 - centerRidge + sideHill;
 
-      // แอ่งยืนฝั่งซ้ายและขวาเป็นเนินโค้งมน ไม่เรียบแบน แต่ยืนเล็งโค้งได้มั่นคง
-      if (i === 2 || i === 3 || i === numAnchors - 2 || i === numAnchors - 3) {
-        ay = 418 + Math.sin(i * 1.9) * 18 + (rng() - 0.5) * 16;
-      }
-      ay = Math.max(278, Math.min(460, ay));
+      // 1) เนินสูงฝั่งซ้าย (Team Alpha: t ~ 0.16) และเนินสูงฝั่งขวา (Team Beta: t ~ 0.84) ยกสูงขึ้น ~75px!
+      const distLeft = Math.abs(t - 0.16);
+      const leftHill = distLeft < 0.17 ? Math.cos((distLeft / 0.17) * (Math.PI / 2)) * (82 + rng() * 18) : 0;
+
+      const distRight = Math.abs(t - 0.84);
+      const rightHill = distRight < 0.17 ? Math.cos((distRight / 0.17) * (Math.PI / 2)) * (82 + rng() * 18) : 0;
+
+      // 2) เนินเขากลางสูงสุด (Center Fortress: t ~ 0.50) กั้นวิถีกระสุนตรง
+      const distCenter = Math.abs(t - 0.5);
+      const centerRidge =
+        distCenter < 0.18 ? Math.pow(Math.cos((distCenter / 0.18) * (Math.PI / 2)), 0.85) * (128 + rng() * 22) : 0;
+
+      const jitter = (rng() - 0.5) * 18;
+      let ay = 434 - Math.max(leftHill, rightHill, centerRidge) + jitter;
+      ay = Math.max(274, Math.min(452, ay));
       anchors.push({ x: ax, y: ay });
     }
 
