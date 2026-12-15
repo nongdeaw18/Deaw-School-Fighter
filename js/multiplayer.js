@@ -7,6 +7,7 @@
  */
 
 import {
+  firebaseConfig,
   db,
   isFirebaseConfigured,
   ref,
@@ -23,7 +24,19 @@ import {
 } from "./firebase-config.js";
 
 export const MAX_ACTIVE_ROOMS = 20;
-const ROOM_TTL_MS = 25 * 60 * 1000; // ลบห้องที่ค้างเกิน 25 นาทีอัตโนมัติ
+export const ROOM_TTL_MS = 5 * 60 * 1000; // ลบห้องที่อยู่เกิน 5 นาทีอัตโนมัติ
+
+function isRoomStale(r, now = Date.now()) {
+  if (!r || !r.roomId) return true;
+  const playerCount = r.players ? Object.keys(r.players).length : 0;
+  if (playerCount === 0 || r.status === "ended") return true;
+  const created = Number(r.createdAtMs || r.createdAt || 0);
+  const updated = Number(r.updatedAtMs || created || 0);
+  if (!created || !updated) return true;
+  if (now - created > ROOM_TTL_MS) return true;
+  if (now - updated > ROOM_TTL_MS) return true;
+  return false;
+}
 
 function generateRoomCode() {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -43,6 +56,25 @@ export class MultiplayerManager {
     this.roomUnsub = null;
     this.lastProcessedShotId = null;
     this.currentMatchId = null;
+    this.roomStatus = "waiting";
+
+    if (typeof window !== "undefined") {
+      window.addEventListener("pagehide", () => this.quickBeaconCleanup());
+    }
+  }
+
+  quickBeaconCleanup() {
+    if (!this.available || !this.roomId || !firebaseConfig?.databaseURL) return;
+    const base = firebaseConfig.databaseURL.replace(/\/$/, "");
+    const targetPath =
+      this.isHost && this.roomStatus === "waiting"
+        ? `rooms/${this.roomId}.json`
+        : `rooms/${this.roomId}/players/${this.playerId}.json`;
+    try {
+      fetch(`${base}/${targetPath}`, { method: "DELETE", keepalive: true }).catch(() => {});
+    } catch {
+      // ignore
+    }
   }
 
   get available() {
@@ -62,12 +94,7 @@ export class MultiplayerManager {
     const removals = [];
 
     for (const [key, r] of Object.entries(val)) {
-      const playerCount = r && r.players ? Object.keys(r.players).length : 0;
-      const lastActive = Number(r?.updatedAtMs || r?.createdAtMs || 0);
-      const expired = lastActive > 0 && now - lastActive > ROOM_TTL_MS;
-      const isZombie = !r || !r.roomId || playerCount === 0 || r.status === "ended" || expired;
-
-      if (isZombie) {
+      if (isRoomStale(r, now)) {
         removals.push(remove(ref(db, `rooms/${key}`)).catch(() => {}));
       } else {
         activeList.push(r);
@@ -81,7 +108,7 @@ export class MultiplayerManager {
   }
 
   /**
-   * ฟังรายการห้องทั้งหมดที่เปิดอยู่ พร้อมกวาดล้างห้องร้าง/จบแล้วออกอัตโนมัติ
+   * ฟังรายการห้องทั้งหมดที่เปิดอยู่ พร้อมกวาดล้างห้องร้าง/เกิน 5 นาทีออกอัตโนมัติ
    */
   subscribeRoomList(callback) {
     if (!this.available) {
@@ -95,11 +122,7 @@ export class MultiplayerManager {
       const list = [];
 
       for (const [key, r] of Object.entries(val)) {
-        const playerCount = r && r.players ? Object.keys(r.players).length : 0;
-        const lastActive = Number(r?.updatedAtMs || r?.createdAtMs || 0);
-        const expired = lastActive > 0 && now - lastActive > ROOM_TTL_MS;
-        if (!r || !r.roomId || playerCount === 0 || r.status === "ended" || expired) {
-          // ลบห้องขยะ/ห้องที่จบแล้วทิ้งทันที
+        if (isRoomStale(r, now)) {
           remove(ref(db, `rooms/${key}`)).catch(() => {});
         } else {
           list.push(r);
@@ -110,7 +133,14 @@ export class MultiplayerManager {
       callback(list.slice(0, MAX_ACTIVE_ROOMS));
     };
     onValue(listRef, handler);
-    return () => off(listRef, "value", handler);
+    this.cleanupStaleRooms().catch(() => {});
+    const sweepTimer = setInterval(() => {
+      this.cleanupStaleRooms().catch(() => {});
+    }, 15000);
+    return () => {
+      clearInterval(sweepTimer);
+      off(listRef, "value", handler);
+    };
   }
 
   /**
@@ -188,6 +218,7 @@ export class MultiplayerManager {
     this.roomId = roomId;
     this.isHost = true;
     this.roomRef = rRef;
+    this.roomStatus = "waiting";
     this.lastProcessedShotId = null;
     this.currentMatchId = roomData.matchId;
     return roomId;
@@ -261,6 +292,7 @@ export class MultiplayerManager {
         return;
       }
       const playerIds = Object.keys(room.players || {});
+      this.roomStatus = room.status || "waiting";
       if (playerIds.length === 0) {
         await remove(rRef).catch(() => {});
         onRoomUpdate(null);
