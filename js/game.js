@@ -1191,7 +1191,14 @@ class ChibiGunboundApp {
 
   applyMultiplayerRoomSync(room) {
     if (!room || this.mode !== "multiplayer") return;
-    if (room.themeId && room.themeId !== this.activeThemeId) {
+    if (room.mapSeed && room.mapSeed !== this.terrain.seed) {
+      this.activeThemeId = room.themeId || this.activeThemeId;
+      this.terrain = new TerrainMap(
+        room.mapSeed,
+        this.getThemeIndex(this.activeThemeId),
+        this.gameSettings?.environment
+      );
+    } else if (room.themeId && room.themeId !== this.activeThemeId) {
       this.activeThemeId = room.themeId;
       this.terrain.setThemeById(room.themeId);
     }
@@ -1671,6 +1678,9 @@ class ChibiGunboundApp {
 
     // 1. เจาะหลุมระเบิดขอบนีออน
     this.terrain.carveCrater(ix, iy, p.blastRadius, true);
+    if (this.mode === "multiplayer" && p.shooterId === this.mp.playerId) {
+      this.mp.syncCraters(this.terrain.craters);
+    }
 
     // 2. เอฟเฟกต์แสงระเบิด
     this.spawnExplosionVFX(ix, iy, p.blastRadius, p.color);

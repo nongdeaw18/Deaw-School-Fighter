@@ -34,7 +34,7 @@ export class TerrainMap {
     this.envOverride = envOverride || {};
     this.theme = {
       ...baseTheme,
-      ...(this.envOverride.groundTopColor ? { groundTop: this.envOverride.groundTopColor } : {}),
+      ...(this.envOverride.groundTopColor ? { midColor: this.envOverride.groundTopColor } : {}),
       ...(this.envOverride.groundDeepColor ? { deepColor: this.envOverride.groundDeepColor } : {}),
       ...(this.envOverride.rimColor ? { rimColor: this.envOverride.rimColor } : {})
     };
@@ -322,14 +322,17 @@ export class TerrainMap {
   }
 
   syncCraters(remoteCraters = []) {
-    if (!Array.isArray(remoteCraters)) return;
-    if (remoteCraters.length < this.craters.length) {
-      this.generate();
-    }
-    for (let i = this.craters.length; i < remoteCraters.length; i++) {
-      const c = remoteCraters[i];
-      if (c && typeof c.x === "number" && typeof c.y === "number") {
-        this.carveCrater(c.x, c.y, c.r || 42, true);
+    if (!Array.isArray(remoteCraters) || remoteCraters.length === 0) return;
+    for (const c of remoteCraters) {
+      if (!c || typeof c.x !== "number" || typeof c.y !== "number") continue;
+      const cx = Math.round(c.x);
+      const cy = Math.round(c.y);
+      const cr = Math.max(12, Math.round(c.r || 42));
+      const exists = this.craters.some(
+        (lc) => Math.abs(lc.x - cx) <= 2 && Math.abs(lc.y - cy) <= 2 && Math.abs(lc.r - cr) <= 2
+      );
+      if (!exists) {
+        this.carveCrater(cx, cy, cr, true);
       }
     }
   }
