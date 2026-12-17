@@ -36,6 +36,44 @@ function isGifUrl(url) {
   return url.split("?")[0].toLowerCase().endsWith(".gif");
 }
 
+function computeFrameAnchor(canvas) {
+  try {
+    const w = canvas.width;
+    const h = canvas.height;
+    const data = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+    // ถ้ามุมซ้ายบนทึบ (ไม่ใช่พื้นหลังโปร่งใส) ไม่ต้องคำนวณ offset
+    if (data[3] > 200) return { valid: false, dx: 0, dy: 0, cx: w / 2, topY: 0 };
+
+    let topY = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (data[(y * w + x) * 4 + 3] > 40) {
+          topY = y;
+          break;
+        }
+      }
+      if (topY !== -1) break;
+    }
+    if (topY === -1) return { valid: false, dx: 0, dy: 0, cx: w / 2, topY: 0 };
+
+    const bandEnd = Math.min(h, topY + Math.max(4, Math.round(h * 0.18)));
+    let sumX = 0;
+    let count = 0;
+    for (let y = topY; y < bandEnd; y++) {
+      for (let x = 0; x < w; x++) {
+        if (data[(y * w + x) * 4 + 3] > 40) {
+          sumX += x;
+          count++;
+        }
+      }
+    }
+    const cx = count > 0 ? sumX / count : w / 2;
+    return { valid: true, cx, topY, w, h };
+  } catch {
+    return { valid: false, dx: 0, dy: 0, cx: 0, topY: 0 };
+  }
+}
+
 async function decodeGifFrames(url, entry) {
   if (typeof ImageDecoder === "undefined") return;
   try {
@@ -50,6 +88,7 @@ async function decodeGifFrames(url, entry) {
     }
     const frames = [];
     let totalMs = 0;
+    let baseAnchor = null;
     for (let i = 0; i < count; i++) {
       const { image } = await decoder.decode({ frameIndex: i });
       const c = document.createElement("canvas");
@@ -58,7 +97,13 @@ async function decodeGifFrames(url, entry) {
       c.getContext("2d").drawImage(image, 0, 0);
       const durMs = Math.max(25, Math.round((image.duration || 100000) / 1000));
       image.close();
-      frames.push({ canvas: c, durMs });
+
+      const anchor = computeFrameAnchor(c);
+      if (!baseAnchor && anchor.valid) baseAnchor = anchor;
+      const dx = baseAnchor && anchor.valid ? ((anchor.cx - baseAnchor.cx) * 84) / Math.max(1, anchor.w) : 0;
+      const dy = baseAnchor && anchor.valid ? ((anchor.topY - baseAnchor.topY) * 82) / Math.max(1, anchor.h) : 0;
+
+      frames.push({ canvas: c, durMs, dx, dy });
       totalMs += durMs;
     }
     decoder.close();
@@ -70,6 +115,24 @@ async function decodeGifFrames(url, entry) {
   } catch {
     // fallback to standard <img>
   }
+}
+
+export function getCachedMediaFrame(url) {
+  if (!url) return null;
+  getCachedImage(url);
+  const entry = imageCache.get(url);
+  if (!entry || entry.failed) return null;
+  if (entry.gifFrames && entry.gifFrames.length > 1) {
+    let t = performance.now() % entry.totalMs;
+    for (const f of entry.gifFrames) {
+      if (t < f.durMs) return { img: f.canvas, dx: f.dx || 0, dy: f.dy || 0 };
+      t -= f.durMs;
+    }
+    const f0 = entry.gifFrames[0];
+    return { img: f0.canvas, dx: f0.dx || 0, dy: f0.dy || 0 };
+  }
+  const img = getCachedImage(url);
+  return img ? { img, dx: 0, dy: 0 } : null;
 }
 
 export function getCachedImage(url) {
@@ -205,7 +268,8 @@ export function drawLayeredChibi(
     bodyUrl ||
     "";
 
-  const bodyImg = getCachedImage(chosenBodyUrl);
+  const bodyFrame = getCachedMediaFrame(chosenBodyUrl);
+  const bodyImg = bodyFrame?.img || null;
   const spriteImg = getCachedImage(spriteUrl);
   const headImg = getCachedImage(headUrl);
 
@@ -224,7 +288,7 @@ export function drawLayeredChibi(
       ctx.fill();
     }
 
-    // วาดหัวคนจริงตาม headTransform
+    // วาดหัวคนจริงตาม headTransform + ขยับตามเฟรม GIF ของตัวละครอัตโนมัติ
     const ht = {
       offsetX: Number(headTransform?.offsetX ?? 0),
       offsetY: Number(headTransform?.offsetY ?? -34),
@@ -234,7 +298,7 @@ export function drawLayeredChibi(
 
     ctx.save();
     const headSize = 54 * ht.scale;
-    ctx.translate(ht.offsetX, ht.offsetY - 14);
+    ctx.translate(ht.offsetX + (bodyFrame?.dx || 0), ht.offsetY - 14 + (bodyFrame?.dy || 0));
     ctx.rotate((ht.rotation * Math.PI) / 180);
 
     if (headImg) {
