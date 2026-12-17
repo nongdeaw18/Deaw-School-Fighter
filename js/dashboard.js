@@ -182,7 +182,7 @@ class DashboardApp {
         sessionStorage.setItem(SESSION_KEY, "1");
         this.enterApp();
       } else {
-        this.toast("รหัสผ่านไม่ถูกต้อง (ค่าเริ่มต้น: 12345)");
+        this.toast("รหัสผ่านไม่ถูกต้อง");
       }
     });
 
