@@ -9,7 +9,7 @@
  * 6. props       (สิ่งของในฉาก: ทำลายได้ / กระโดดข้ามได้ / หยิบโยนได้)
  */
 
-import { dbDelete, dbWrite, uploadAssetFile } from "./firebase-config.js";
+import { dbDelete, dbRead, dbWrite, uploadAssetFile } from "./firebase-config.js";
 import {
   EFFECT_ACTIONS,
   EFFECT_MOTION_TYPES,
@@ -172,6 +172,19 @@ const CATEGORY_CONFIG = {
       scale: 1,
       spriteUrl: ""
     })
+  },
+  users: {
+    label: "ผู้เล่นที่เคยเล่น",
+    path: "game_data/leaderboard",
+    imageField: "headUrl",
+    defaults: () => ({
+      id: "lb_" + Date.now().toString().slice(-4),
+      name: "ผู้เล่น",
+      score: 0,
+      level: 1,
+      stage: 1,
+      className: ""
+    })
   }
 };
 
@@ -244,9 +257,12 @@ class DashboardApp {
     });
 
     document.querySelectorAll(".dash-tab").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", async () => {
         this.activeCat = btn.dataset.cat;
         document.querySelectorAll(".dash-tab").forEach((b) => b.classList.toggle("active", b === btn));
+        if (this.activeCat === "users" && this.catalog) {
+          this.catalog.users = (await dbRead("game_data/leaderboard")) || {};
+        }
         this.selectFirstInCategory();
       });
     });
@@ -260,6 +276,7 @@ class DashboardApp {
       this.renderPreview();
     });
 
+    document.getElementById("btn-randomize-all-monsters")?.addEventListener("click", () => this.randomizeAllMonsters());
     document.getElementById("btn-save-entity")?.addEventListener("click", () => this.saveCurrent());
     document.getElementById("btn-delete-entity")?.addEventListener("click", () => this.deleteCurrent());
 
@@ -299,8 +316,12 @@ class DashboardApp {
   async enterApp() {
     document.getElementById("auth-gate")?.classList.add("hidden");
     document.getElementById("dashboard-app")?.classList.remove("hidden");
-    const [catalog, settings] = await Promise.all([loadGameCatalog(), loadGameSettings()]);
-    this.catalog = catalog;
+    const [catalog, settings, users] = await Promise.all([
+      loadGameCatalog(),
+      loadGameSettings(),
+      dbRead("game_data/leaderboard")
+    ]);
+    this.catalog = { ...catalog, users: users || {} };
     this.settings = settings;
     this.renderHeadUploadToggle();
     this.selectFirstInCategory();
@@ -324,6 +345,12 @@ class DashboardApp {
   }
 
   selectFirstInCategory() {
+    const isMonsters = this.activeCat === "monsters";
+    const isUsers = this.activeCat === "users";
+    document.getElementById("btn-randomize-all-monsters")?.classList.toggle("hidden", !isMonsters);
+    document.getElementById("btn-new-entity")?.classList.toggle("hidden", isUsers);
+    document.getElementById("btn-save-entity")?.classList.toggle("hidden", isUsers);
+
     const map = this.catalog?.[this.activeCat] || {};
     const keys = Object.keys(map);
     this.selectedId = keys[0] || null;
@@ -338,14 +365,22 @@ class DashboardApp {
     if (!listEl) return;
     const map = this.catalog?.[this.activeCat] || {};
     const items = Object.values(map);
+    if (this.activeCat === "users" && items.length === 0) {
+      listEl.innerHTML = `<div class="muted" style="padding:10px;">ยังไม่มีรายชื่อผู้เล่นที่เคยเล่น</div>`;
+      return;
+    }
     listEl.innerHTML = items
-      .map(
-        (item) => `
+      .map((item) => {
+        const sub =
+          this.activeCat === "users"
+            ? `LV.${item.level || 1} • ${item.score || 0} คะแนน`
+            : item.id;
+        return `
       <button type="button" class="entity-item ${item.id === this.selectedId ? "active" : ""}" data-id="${item.id}">
         <span>${item.icon || ""} ${item.name || item.id}</span>
-        <small>${item.id}</small>
-      </button>`
-      )
+        <small>${sub}</small>
+      </button>`;
+      })
       .join("");
 
     listEl.querySelectorAll("[data-id]").forEach((btn) => {
@@ -595,6 +630,34 @@ class DashboardApp {
           { key: "sounds.spawn", label: "😈 เสียงจอมมารปล่อยกับดัก" },
           { key: "sounds.trigger", label: "💥 เสียงกับดักระเบิด/ทำงาน" }
         ]);
+    } else if (this.activeCat === "users") {
+      if (!this.selectedId) {
+        form.innerHTML = `<div class="full-col muted" style="padding:12px;">ยังไม่มีข้อมูลผู้เล่นที่เคยเล่นให้จัดการ</div>`;
+        return;
+      }
+      const updatedText = d.updatedAt ? new Date(d.updatedAt).toLocaleString("th-TH") : "-";
+      form.innerHTML = `
+        <div class="full-col" style="display:grid;gap:8px;background:#1e293b;padding:12px;border-radius:10px;border:1px solid var(--border);">
+          <div><strong>ชื่อผู้เล่น:</strong> ${String(d.name || "-")}</div>
+          <div><strong>ID:</strong> ${String(d.id || "-")}</div>
+          <div><strong>เลเวล / ด่าน:</strong> LV.${Number(d.level || 1)} • Stage ${Number(d.stage || 1)}</div>
+          <div><strong>คะแนนสูงสุด:</strong> ${Number(d.score || 0).toLocaleString()}</div>
+          <div><strong>คลาสที่ใช้:</strong> ${String(d.className || "-")}</div>
+          <div><strong>เล่นล่าสุด:</strong> ${updatedText}</div>
+        </div>
+        <div class="full-col" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+          <button type="button" id="btn-delete-single-user" class="btn btn-danger btn-sm">🗑️ ลบผู้เล่นนี้</button>
+          <button type="button" id="btn-clear-all-users" class="btn btn-outline btn-sm">🧹 ลบผู้เล่นทั้งหมด</button>
+        </div>
+      `;
+      document.getElementById("btn-delete-single-user")?.addEventListener("click", () => this.deleteCurrent());
+      document.getElementById("btn-clear-all-users")?.addEventListener("click", async () => {
+        this.catalog.users = {};
+        await dbDelete("game_data/leaderboard");
+        this.selectFirstInCategory();
+        this.toast("ลบรายชื่อผู้เล่นทั้งหมดเรียบร้อย!");
+      });
+      return;
     } else if (this.activeCat === "effects") {
       html +=
         flipFields() +
@@ -902,6 +965,59 @@ class DashboardApp {
       }
       ctx.restore();
     }
+  }
+
+  async randomizeAllMonsters() {
+    const monsters = this.catalog?.monsters;
+    if (!monsters || !Object.keys(monsters).length) {
+      this.toast("ไม่พบข้อมูลมอนสเตอร์");
+      return;
+    }
+    const randStep = (min, max, step = 1) => {
+      const count = Math.floor((max - min) / step) + 1;
+      return min + Math.floor(Math.random() * count) * step;
+    };
+    const effectIds = ["", ...Object.keys(this.catalog?.effects || {})];
+    const pickEffect = () => effectIds[Math.floor(Math.random() * effectIds.length)] || "";
+
+    let updatedCount = 0;
+    for (const mob of Object.values(monsters)) {
+      const tier = mob.tier || "normal";
+      if (tier === "boss") {
+        mob.hp = randStep(550, 980, 10);
+        mob.atk = randStep(28, 55, 1);
+        mob.speed = randStep(110, 170, 5);
+        mob.expReward = randStep(180, 350, 10);
+        mob.skillDamage = randStep(75, 160, 5);
+      } else if (tier === "miniboss") {
+        mob.hp = randStep(280, 520, 10);
+        mob.atk = randStep(20, 40, 1);
+        mob.speed = randStep(115, 175, 5);
+        mob.expReward = randStep(80, 150, 5);
+        mob.skillDamage = randStep(50, 110, 5);
+      } else {
+        mob.hp = randStep(90, 220, 5);
+        mob.atk = randStep(10, 26, 1);
+        mob.speed = randStep(100, 175, 5);
+        mob.expReward = randStep(25, 65, 5);
+        mob.skillDamage = randStep(25, 75, 5);
+      }
+      mob.attackEffectId = pickEffect();
+      mob.skillEffectId = pickEffect();
+      mob.skillProjectile = Math.random() < 0.5;
+      mob.skillRange = randStep(90, 320, 10);
+      mob.skillCooldownMs = randStep(2500, 8500, 500);
+      updatedCount += 1;
+    }
+
+    if (this.selectedId && monsters[this.selectedId]) {
+      this.draft = structuredClone(monsters[this.selectedId]);
+    }
+    await dbWrite("game_data/monsters", monsters);
+    this.renderList();
+    this.renderForm();
+    this.renderPreview();
+    this.toast(`🎲 สุ่มพลังและความสามารถมอนสเตอร์ทั้งหมด ${updatedCount} ตัวแล้ว!`);
   }
 
   async saveCurrent() {
