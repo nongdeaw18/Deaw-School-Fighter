@@ -81,6 +81,18 @@ body {
   border: 1px solid var(--border);
 }
 
+.btn-toggle-on {
+  background: #16a34a;
+  border: 1px solid #4ade80;
+  color: #fff;
+}
+
+.btn-toggle-off {
+  background: #475569;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  color: #e2e8f0;
+}
+
 .auth-gate {
   min-height: 100dvh;
   display: flex;

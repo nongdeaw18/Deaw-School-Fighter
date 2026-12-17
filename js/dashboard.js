@@ -15,7 +15,9 @@ import {
   EFFECT_MOTION_TYPES,
   EFFECT_TARGET_SCOPES,
   loadGameCatalog,
+  loadGameSettings,
   normalizeEffectItem,
+  saveGameSettings,
   seedDefaultCatalog
 } from "./game-data.js";
 import { drawAnimatedEffect, drawLayeredChibi, getCachedImage, preloadImage } from "./renderer.js";
@@ -176,6 +178,7 @@ const CATEGORY_CONFIG = {
 class DashboardApp {
   constructor() {
     this.catalog = null;
+    this.settings = null;
     this.activeCat = "players";
     this.selectedId = null;
     this.draft = null;
@@ -227,8 +230,17 @@ class DashboardApp {
 
     document.getElementById("btn-seed-default")?.addEventListener("click", async () => {
       this.catalog = await seedDefaultCatalog();
+      this.settings = await loadGameSettings();
+      this.renderHeadUploadToggle();
       this.selectFirstInCategory();
       this.toast("Seed ข้อมูลครบ 6 หมวดเรียบร้อย!");
+    });
+
+    document.getElementById("btn-toggle-head-upload")?.addEventListener("click", async () => {
+      const next = this.settings?.allowCustomHeadUpload === false;
+      this.settings = await saveGameSettings({ ...(this.settings || {}), allowCustomHeadUpload: next });
+      this.renderHeadUploadToggle();
+      this.toast(next ? "เปิดการแทรกรูปภาพในเกมแล้ว" : "ปิดการแทรกรูปภาพในเกมแล้ว");
     });
 
     document.querySelectorAll(".dash-tab").forEach((btn) => {
@@ -287,7 +299,10 @@ class DashboardApp {
   async enterApp() {
     document.getElementById("auth-gate")?.classList.add("hidden");
     document.getElementById("dashboard-app")?.classList.remove("hidden");
-    this.catalog = await loadGameCatalog();
+    const [catalog, settings] = await Promise.all([loadGameCatalog(), loadGameSettings()]);
+    this.catalog = catalog;
+    this.settings = settings;
+    this.renderHeadUploadToggle();
     this.selectFirstInCategory();
     if (!this.previewRaf) {
       const tick = () => {
@@ -296,6 +311,16 @@ class DashboardApp {
       };
       this.previewRaf = requestAnimationFrame(tick);
     }
+  }
+
+  renderHeadUploadToggle() {
+    const btn = document.getElementById("btn-toggle-head-upload");
+    if (!btn) return;
+    const enabled = this.settings?.allowCustomHeadUpload !== false;
+    btn.classList.toggle("btn-toggle-on", enabled);
+    btn.classList.toggle("btn-toggle-off", !enabled);
+    btn.setAttribute("aria-pressed", String(enabled));
+    btn.textContent = enabled ? "🖼️ แทรกรูปภาพในเกม: เปิด" : "🚫 แทรกรูปภาพในเกม: ปิด";
   }
 
   selectFirstInCategory() {

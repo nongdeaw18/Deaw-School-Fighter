@@ -942,7 +942,8 @@ export const DEFAULT_GAME_SETTINGS = {
   comboWindowMs: 650,
   dropChance: 0.42,
   friendlyFireThrow: true,
-  allowOfflineMock: true
+  allowOfflineMock: true,
+  allowCustomHeadUpload: true
 };
 
 export function mergeGameSettings(raw) {

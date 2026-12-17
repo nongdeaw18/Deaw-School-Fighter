@@ -208,6 +208,10 @@ class ChibiFighterApp {
     }
 
     document.getElementById("btn-open-head-studio")?.addEventListener("click", () => {
+      if (this.settings?.allowCustomHeadUpload === false) {
+        this.showToast("แอดมินปิดการใช้งานแทรกรูปภาพชั่วคราว");
+        return;
+      }
       this.headStudio?.open();
     });
 
@@ -457,6 +461,11 @@ class ChibiFighterApp {
     document.getElementById("campaign-boss-title").textContent = bg?.name || "หน้าประตูโรงเรียนเดียว";
 
     this.updateNameAuthUI();
+    const allowHeadUpload = this.settings?.allowCustomHeadUpload !== false;
+    document.getElementById("btn-open-head-studio")?.classList.toggle("hidden", !allowHeadUpload);
+    if (!allowHeadUpload) {
+      this.headStudio?.close();
+    }
     this.renderLobbyPreview();
   }
 
