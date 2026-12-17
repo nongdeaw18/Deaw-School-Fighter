@@ -135,29 +135,55 @@ class ChibiFighterApp {
   }
 
   bindUI() {
-    // Portrait Dismiss & Fullscreen
+    // Portrait Dismiss & Fullscreen + Landscape Lock
     document.getElementById("btn-dismiss-portrait")?.addEventListener("click", () => {
       document.getElementById("portrait-guide-banner")?.classList.add("hidden");
     });
 
-    const toggleFullscreen = async () => {
+    const lockLandscapeFullscreen = async (toggleIfActive = true) => {
       try {
         if (!document.fullscreenElement) {
-          await document.documentElement.requestFullscreen();
+          await document.documentElement.requestFullscreen?.();
           if (screen.orientation?.lock) {
-            screen.orientation.lock("landscape").catch(() => {});
+            await screen.orientation.lock("landscape").catch(() => {});
           }
-        } else {
-          await document.exitFullscreen();
+        } else if (toggleIfActive) {
+          await document.exitFullscreen?.();
         }
       } catch {
-        this.showToast("เบราว์เซอร์นี้ไม่รองรับ Fullscreen อัตโนมัติ");
+        // ignore if browser blocks programmatic fullscreen
       }
     };
+    this.lockLandscapeFullscreen = lockLandscapeFullscreen;
 
-    document.getElementById("btn-request-fullscreen")?.addEventListener("click", toggleFullscreen);
-    document.getElementById("btn-lobby-fullscreen")?.addEventListener("click", toggleFullscreen);
-    document.getElementById("btn-fullscreen-hud")?.addEventListener("click", toggleFullscreen);
+    document.getElementById("btn-request-fullscreen")?.addEventListener("click", () => lockLandscapeFullscreen(false));
+    document.getElementById("btn-lobby-fullscreen")?.addEventListener("click", () => lockLandscapeFullscreen(true));
+    document.getElementById("btn-fullscreen-hud")?.addEventListener("click", () => lockLandscapeFullscreen(true));
+
+    // ป้องกันการซูมหน้าจอจากการแตะรัว (Double-tap) หรือจีบนิ้ว (Pinch-zoom) บนมือถือ
+    let lastTouchEndAt = 0;
+    document.addEventListener(
+      "touchend",
+      (e) => {
+        const now = Date.now();
+        if (now - lastTouchEndAt <= 320 && (this.battleActive || e.target.closest?.(".battle-screen, button"))) {
+          e.preventDefault();
+        }
+        lastTouchEndAt = now;
+      },
+      { passive: false }
+    );
+    document.addEventListener("gesturestart", (e) => e.preventDefault(), { passive: false });
+    document.addEventListener("gesturechange", (e) => e.preventDefault(), { passive: false });
+    document.addEventListener(
+      "touchmove",
+      (e) => {
+        if (this.battleActive && e.touches.length > 1) {
+          e.preventDefault();
+        }
+      },
+      { passive: false }
+    );
 
     // Lobby Tabs
     document.querySelectorAll("[data-lobby-tab]").forEach((btn) => {
@@ -639,6 +665,9 @@ class ChibiFighterApp {
     if (!this.updateNameAuthUI()) {
       this.showToast("ชื่อผู้เล่นไม่ได้รับอนุญาตให้ใช้ตัวละครนี้");
       return;
+    }
+    if (window.matchMedia?.("(pointer: coarse)")?.matches) {
+      this.lockLandscapeFullscreen?.(false);
     }
     this.isOnlineMatch = false;
     this.initBattleState(stageNum, [this.createLocalPlayerEntity(180, 420)]);

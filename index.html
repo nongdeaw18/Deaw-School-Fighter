@@ -2,22 +2,22 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>นักสู้โรงเรียนเดียว</title>
   <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body>
-  <!-- Dismissible Portrait Guidance Banner (ปิดได้ + ปุ่ม Fullscreen ไม่บล็อกการเล่น) -->
-  <div id="portrait-guide-banner" class="portrait-guide-banner hidden">
+  <!-- Landscape Lock Overlay (บังคับล็อกแนวนอนบนมือถือ + ปุ่มเต็มจอ & ปิดชั่วคราว) -->
+  <div id="portrait-guide-banner" class="portrait-guide-banner">
     <div class="portrait-guide-card">
-      <span class="portrait-icon">📱↻</span>
+      <div class="portrait-icon">📱↻</div>
       <div class="portrait-text">
-        <strong>แนะนำให้หมุนมือถือเป็นแนวนอนเพื่อมุมมองกว้างที่สุด</strong>
-        <small>นักสู้โรงเรียนเดียว เล่นได้เต็มตาในแนวนอน (Landscape)</small>
+        <strong>กรุณาหมุนหน้าจอเป็นแนวนอน (Landscape)</strong>
+        <small>แนะนำให้หมุนมือถือเป็นแนวนอนและเปิดเต็มจอเพื่อล็อกหน้าจอไม่ให้ซูมหรือหมุนกลับ</small>
       </div>
       <div class="portrait-actions">
-        <button id="btn-request-fullscreen" type="button" class="btn btn-gold btn-sm">⛶ เต็มจอ</button>
-        <button id="btn-dismiss-portrait" type="button" class="btn btn-outline btn-sm">✕ ปิด</button>
+        <button id="btn-request-fullscreen" type="button" class="btn btn-gold">⛶ เต็มจอ &amp; ล็อกแนวนอน</button>
+        <button id="btn-dismiss-portrait" type="button" class="btn btn-outline btn-sm">✕ ปิดชั่วคราว</button>
       </div>
     </div>
   </div>

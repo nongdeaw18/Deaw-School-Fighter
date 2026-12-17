@@ -25,62 +25,72 @@ body {
   color: var(--text-main);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   overflow-x: hidden;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .hidden {
   display: none !important;
 }
 
-/* Portrait Guidance Banner (Dismissible & Non-Blocking) */
+/* Landscape Lock Overlay (แสดงเต็มจอเมื่อมือถืออยู่ในแนวตั้ง) */
 .portrait-guide-banner {
   position: fixed;
-  top: 10px;
-  left: 12px;
-  right: 12px;
-  z-index: 1200;
+  inset: 0;
+  z-index: 2000;
   display: none;
-  pointer-events: none;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(2, 6, 23, 0.92);
+  backdrop-filter: blur(8px);
 }
 
 @media (orientation: portrait) and (max-width: 900px) {
   .portrait-guide-banner {
     display: flex;
-    justify-content: center;
   }
 }
 
 .portrait-guide-card {
-  pointer-events: auto;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
-  background: rgba(15, 23, 42, 0.95);
-  border: 1px solid var(--gold);
-  border-radius: 14px;
-  padding: 10px 14px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
-  max-width: 520px;
+  text-align: center;
+  gap: 12px;
+  background: rgba(15, 23, 42, 0.98);
+  border: 2px solid var(--gold);
+  border-radius: 18px;
+  padding: 22px 18px;
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.7);
+  max-width: 360px;
   width: 100%;
 }
 
 .portrait-icon {
-  font-size: 24px;
+  font-size: 42px;
 }
 
 .portrait-text {
-  flex: 1;
   display: flex;
   flex-direction: column;
-  font-size: 12.5px;
+  gap: 4px;
+  font-size: 15px;
 }
 
 .portrait-text small {
   color: var(--text-muted);
+  font-size: 12.5px;
 }
 
 .portrait-actions {
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
 }
 
 .toast-banner {
@@ -594,13 +604,16 @@ body {
   overflow: hidden;
   background: #020617;
   user-select: none;
+  -webkit-user-select: none;
   touch-action: none;
+  overscroll-behavior: none;
 }
 
 #game-canvas {
   display: block;
   width: 100%;
   height: 100%;
+  touch-action: none;
 }
 
 .hud-top-overlay {
