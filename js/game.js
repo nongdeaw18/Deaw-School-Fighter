@@ -1,2556 +1,294 @@
 /**
- * Chibi Gunbound — Core Tactical Artillery Engine & UI Controller
- * ---------------------------------------------------------------
- * - Full-Bleed Cosmic Tactical HUD (Team Alpha / Turn+Wind+Weather / Team Beta)
- * - Virtual Analog Radar Joystick (Walk + Aim) + Direct Canvas Drag + Keyboard (A/D, W/S, Space, 1-6)
- * - 6-Slot Tactical Arsenal (Cannon, Cluster, Laser, Class Skill, Mega SS, Barrage AoE)
- * - Live Background & Weather Switcher (6 Biomes + 6 Weather Physics Modifiers, changeable anytime!)
- * - Clean Progressive Campaign (auto-advances through 20 Minibosses & 20 Bosses without cluttering Home)
- * - Online Multiplayer (1v1 / 2v2 via Firebase RTDB) + Local 1v1 Hotseat + Leaderboard
+ * Chibi Fighter (นักสู้โรงเรียนเดียว) — Main Game Controller
+ * -----------------------------------------------------------
+ * - แนวเดินต่อสู้ 2.5D Beat-'em-up ผ่านด่านเป็นเวฟต่อเนื่อง (ไม่ใช่ turn-based)
+ * - 4 ตัวละครเริ่มต้น (นักเรียนชาย, นักเรียนหญิง, กระเทย, ทอม) + 3 คลาส + ตรวจชื่อในฐานข้อมูล
+ * - หยิบของในฉากโยนใส่กัน (เก้าอี้/โต๊ะ/ถังขยะ), ไอเทมดรอป, มินิบอส & บอส
+ * - รองรับเล่นคนเดียวและออนไลน์สูงสุด 4 คน/ห้อง ผ่าน Firebase RTDB
+ * - Virtual Joystick (Pointer Events + pointer capture + rAF + deadzone)
  */
 
 import { isFirebaseConfigured } from "./firebase-config.js";
 import {
+  ARCHETYPES,
   SKILLS_META,
-  MAP_THEMES,
-  WEATHER_TYPES,
-  getHazardProfile,
+  expNeededForLevel,
+  grantExpToProfile,
+  isPlayerNameAllowed,
   loadGameCatalog,
   loadGameSettings,
-  mergeGameSettings,
   loadPlayerProfile,
-  savePlayerProfile,
-  grantExpToProfile,
-  createDefaultHeadDataUrl
+  savePlayerProfile
 } from "./game-data.js";
-import {
-  TerrainMap,
-  WORLD_WIDTH,
-  WORLD_HEIGHT,
-  GRAVITY,
-  WIND_ACCEL_SCALE,
-  computeLaunchVelocity,
-  simulateTrajectory,
-  solveAIShot
-} from "./physics.js";
-import { GameRenderer, drawLayeredChibi, renderPortraitDisplay } from "./renderer.js";
-import { HeadStudioController, loadActiveReactionHeads } from "./head-studio.js";
+import { HeadStudioController, loadActiveReactionHeads, loadSinglePlayerHeadUrl } from "./head-studio.js";
 import {
   MultiplayerManager,
-  MAX_ACTIVE_ROOMS,
+  MAX_ROOM_PLAYERS,
   fetchLeaderboard,
   submitLeaderboardEntry
 } from "./multiplayer.js";
+import {
+  ARENA_WIDTH,
+  FLOOR_Y_MAX,
+  FLOOR_Y_MIN,
+  checkBeltHit,
+  clampToArena,
+  findNearestThrowableProp,
+  resolvePropObstacles,
+  stepEnemyAI,
+  stepThrownProp,
+  stepVerticalJump
+} from "./physics.js";
+import { GameRenderer, drawLayeredChibi, renderPortraitDisplay } from "./renderer.js";
 
-// =========================================================================
-// Procedural WebAudio SFX
-// =========================================================================
-class SoundFX {
+class ChibiFighterApp {
   constructor() {
-    this.ctx = null;
-    this.muted = false;
-    this.customSounds = {};
-    this.urlAudioCache = new Map();
-    this.fartRawBytes = null;
-    this.fartAudioBuffer = null;
-    this.fartHtmlAudio = new Audio("./miss-fart.mp3");
-    this.fartHtmlAudio.preload = "auto";
-    this.preloadFartMp3();
-  }
-  applySettings(settings) {
-    this.customSounds = settings?.sounds || {};
-    const urls = Object.values(this.customSounds).filter(Boolean);
-    urls.forEach((u) => this.preloadCustomUrl(u));
-    if (this.customSounds.missUrl && this.customSounds.missUrl !== "./miss-fart.mp3") {
-      this.fartHtmlAudio = new Audio(this.customSounds.missUrl);
-      this.fartHtmlAudio.preload = "auto";
-      this.fartAudioBuffer = null;
-      this.fartRawBytes = null;
-      this.preloadFartMp3(this.customSounds.missUrl);
-    }
-  }
-  preloadCustomUrl(url) {
-    if (!url || this.urlAudioCache.has(url)) return;
-    const el = new Audio(url);
-    el.preload = "auto";
-    this.urlAudioCache.set(url, el);
-  }
-  playCustomUrl(url, volume = 0.85) {
-    if (this.muted || !url) return false;
-    try {
-      this.preloadCustomUrl(url);
-      const cached = this.urlAudioCache.get(url);
-      const audio = cached ? cached.cloneNode() : new Audio(url);
-      audio.volume = volume;
-      audio.play().catch(() => {});
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  async preloadFartMp3(url = "./miss-fart.mp3") {
-    try {
-      const res = await fetch(url);
-      if (res.ok) {
-        this.fartRawBytes = await res.arrayBuffer();
-      }
-    } catch {
-      // fallback handled by HTMLAudioElement
-    }
-  }
-  ensure() {
-    if (this.muted) return null;
-    if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) this.ctx = new AC();
-    }
-    if (this.ctx && this.ctx.state === "suspended") {
-      this.ctx.resume().catch(() => {});
-    }
-    // Decode MP3 into WebAudio buffer once AudioContext is unlocked (plays reliably on mobile!)
-    if (this.ctx && this.fartRawBytes && !this.fartAudioBuffer && !this._decodingFart) {
-      this._decodingFart = true;
-      this.ctx
-        .decodeAudioData(this.fartRawBytes.slice(0))
-        .then((buf) => {
-          this.fartAudioBuffer = buf;
-        })
-        .catch(() => {})
-        .finally(() => {
-          this._decodingFart = false;
-        });
-    }
-    return this.ctx;
-  }
-  playShoot(heavy = false, unitCustomUrl = "") {
-    if (unitCustomUrl && this.playCustomUrl(unitCustomUrl, 0.85)) return;
-    const globalUrl = heavy ? this.customSounds.heavyShootUrl : this.customSounds.shootUrl;
-    if (globalUrl && this.playCustomUrl(globalUrl, 0.85)) return;
-    const ctx = this.ensure();
-    if (!ctx) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = heavy ? "sawtooth" : "triangle";
-    osc.frequency.setValueAtTime(heavy ? 240 : 380, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(55, ctx.currentTime + (heavy ? 0.32 : 0.18));
-    gain.gain.setValueAtTime(0.2, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + (heavy ? 0.34 : 0.2));
-    osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + (heavy ? 0.35 : 0.21));
-  }
-  playExplosion(big = false) {
-    if (this.customSounds.explosionUrl && this.playCustomUrl(this.customSounds.explosionUrl, big ? 0.95 : 0.8)) return;
-    const ctx = this.ensure();
-    if (!ctx) return;
-    const dur = big ? 0.45 : 0.28;
-    const buf = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < data.length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / data.length, 1.8);
-    }
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const filter = ctx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.value = big ? 360 : 540;
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(big ? 0.38 : 0.24, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
-    src.connect(filter).connect(gain).connect(ctx.destination);
-    src.start();
-  }
-  playSkill() {
-    if (this.customSounds.skillUrl && this.playCustomUrl(this.customSounds.skillUrl, 0.85)) return;
-    const ctx = this.ensure();
-    if (!ctx) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(420, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(980, ctx.currentTime + 0.22);
-    gain.gain.setValueAtTime(0.16, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.24);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.25);
-  }
-  playPickup() {
-    if (this.customSounds.pickupUrl && this.playCustomUrl(this.customSounds.pickupUrl, 0.85)) return;
-    const ctx = this.ensure();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [523.25, 659.25, 783.99].forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(freq, now + idx * 0.06);
-      gain.gain.setValueAtTime(0.18, now + idx * 0.06);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.16);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(now + idx * 0.06);
-      osc.stop(now + idx * 0.06 + 0.17);
-    });
-  }
-  /**
-   * เล่นไฟล์เสียงที่ผู้ใช้อัปโหลดมา (miss-fart.mp3) เมื่อยิงพลาดเป้า!
-   */
-  playFart() {
-    if (this.muted) return;
-    const ctx = this.ensure();
-    if (ctx && this.fartAudioBuffer) {
-      const src = ctx.createBufferSource();
-      const gain = ctx.createGain();
-      src.buffer = this.fartAudioBuffer;
-      gain.gain.setValueAtTime(0.95, ctx.currentTime);
-      src.connect(gain).connect(ctx.destination);
-      src.start(0);
-      return;
-    }
-    if (ctx && this.fartRawBytes) {
-      ctx
-        .decodeAudioData(this.fartRawBytes.slice(0))
-        .then((buf) => {
-          this.fartAudioBuffer = buf;
-          const src = ctx.createBufferSource();
-          const gain = ctx.createGain();
-          src.buffer = buf;
-          gain.gain.setValueAtTime(0.95, ctx.currentTime);
-          src.connect(gain).connect(ctx.destination);
-          src.start(0);
-        })
-        .catch(() => this.playHtmlFartFallback());
-      return;
-    }
-    this.playHtmlFartFallback();
-  }
-  playHtmlFartFallback() {
-    try {
-      this.fartHtmlAudio.currentTime = 0;
-      this.fartHtmlAudio.volume = 0.95;
-      this.fartHtmlAudio.play().catch(() => {});
-    } catch {
-      // ignore
-    }
-  }
-}
-
-// =========================================================================
-// Main Application & Game Engine
-// =========================================================================
-class ChibiGunboundApp {
-  constructor() {
-    this.sfx = new SoundFX();
-    this.mp = new MultiplayerManager();
-    this.catalog = { players: {}, monsters: {} };
-    this.gameSettings = mergeGameSettings(null);
+    this.catalog = null;
+    this.settings = null;
     this.profile = loadPlayerProfile();
-    this.reactionHeads = loadActiveReactionHeads();
+    this.mp = new MultiplayerManager();
+    this.renderer = null;
+    this.headStudio = null;
 
-    // Environment, Weather & 3-Minute (180s) Rising Hazard Tide
-    this.activeThemeId = MAP_THEMES[Math.floor(Math.random() * MAP_THEMES.length)].id;
-    this.activeWeatherId = WEATHER_TYPES[Math.floor(Math.random() * WEATHER_TYPES.length)].id;
-    this.battleElapsed = 0;
-    this.hazardWarned60 = false;
-    this.hazardWarned120 = false;
-    this.hazardY = WORLD_HEIGHT - 6;
-    this.remoteHazardY = WORLD_HEIGHT - 6;
-    this.lastHazardSyncTs = 0;
-    this.activeMatchId = null;
+    this.selectedArchetype = "boy";
+    this.lobbyRafId = null;
+    this.soundEnabled = true;
+    this.audioCtx = null;
+    this.bgmAudio = null;
+    this.ambientAudio = null;
 
-    // Runtime state
-    this.mode = "lobby"; // 'lobby' | 'single' | 'hotseat' | 'multiplayer'
-    this.currentStage = 1;
-    this.currentMonster = null;
-    this.terrain = new TerrainMap(101, this.getThemeIndex(this.activeThemeId));
-    this.canvas = document.getElementById("game-canvas");
-    this.renderer = new GameRenderer(this.canvas);
+    this.keys = new Set();
+    this.joyInput = { x: 0, y: 0, active: false, pointerId: null };
+    this.battleActive = false;
+    this.isOnlineMatch = false;
+    this.lastFrameTime = 0;
+    this.rafId = null;
+    this.lastSyncAt = 0;
+    this.lastHostWorldSyncAt = 0;
+    this.processedClientActions = {};
 
-    this.units = [];
-    this.turnOrder = [];
-    this.turnIndex = 0;
-    this.turnNumber = 1;
-    this.phase = "idle"; // 'aim' | 'firing' | 'resolving' | 'ended'
-    this.wind = 0;
-    this.turnTimer = 25;
-    this.time = 0;
-    this.shakeAmount = 0;
-
-    this.projectiles = [];
-    this.particles = [];
-    this.floatingTexts = [];
-    this.supplyDrops = [];
-    this.currentShotHitAny = false;
-    this.lastShooterId = null;
-
-    // 6-Slot Weapon Selection (1..6)
-    this.selectedWeaponSlot = 1;
-    this.isCharging = false;
-    this.chargeRatio = 0;
-    this.chargeDir = 1;
-    this.lastPowerRatio = 0.5;
-    this.hasFiredOnce = false;
-    this.holdInput = { left: false, right: false, angleUp: false, angleDown: false };
-    this.joyVector = { x: 0, y: 0, active: false, pointerId: null };
-    this.dragAim = { active: false, pointerId: null };
-    this.lastSyncTs = 0;
-    this.pendingResolveTimer = 0;
-
-    this.previewCanvas = document.getElementById("lobby-preview-canvas");
-    this.previewCtx = this.previewCanvas?.getContext("2d") || null;
-
-    this.headStudio = new HeadStudioController((updatedHeads) => {
-      this.reactionHeads = updatedHeads;
-      this.renderLobbyProfile();
-      this.renderLobbyPreview();
-    });
+    this.state = {
+      stage: 1,
+      wave: 1,
+      maxWaves: 3,
+      score: 0,
+      background: null,
+      players: [],
+      enemies: [],
+      props: [],
+      itemDrops: [],
+      effects: [],
+      projectiles: [],
+      floatingTexts: [],
+      nearPropId: null,
+      weather: { type: "none", windForce: 0, damage: 30, slowPct: 0 },
+      meteors: [],
+      lastMeteorAt: 0,
+      demonActive: false,
+      demonTraps: [],
+      lastDemonAt: 0
+    };
 
     this.init();
   }
 
   async init() {
-    this.bindLobbyEvents();
-    this.bindBattleControls();
+    this.bindUI();
+    this.initVirtualJoystick();
+    this.initHeadStudio();
+
+    const badge = document.getElementById("firebase-status-badge");
+    if (badge) {
+      badge.textContent = isFirebaseConfigured ? "🟢 Firebase Connected" : "🟡 Local Fallback";
+    }
 
     this.catalog = await loadGameCatalog();
-    this.gameSettings = await loadGameSettings();
-    this.sfx.applySettings(this.gameSettings);
-    this.renderer?.setCustomSettings(this.gameSettings);
-    if (!this.catalog.players[this.profile.selectedMobileId]) {
-      this.profile.selectedMobileId = Object.keys(this.catalog.players)[0];
-      savePlayerProfile(this.profile);
+    this.settings = await loadGameSettings();
+
+    const savedClass = this.catalog.players[this.profile.selectedClassId];
+    if (savedClass?.archetype) {
+      this.selectedArchetype = savedClass.archetype;
     }
 
-    this.renderFirebaseBadge();
-    this.renderLobbyProfile();
-    this.renderMobileSelector();
-    this.renderCampaignBanner();
+    this.renderLobby();
+    this.startLobbyPreviewLoop();
     this.refreshLeaderboard();
-
-    if (this.mp.available) {
-      this.mp.subscribeRoomList((rooms) => this.renderOnlineRooms(rooms));
-    }
-
-    this.lastFrameTs = performance.now();
-    requestAnimationFrame((ts) => this.loop(ts));
+    this.refreshOpenRooms();
   }
 
-  // =========================================================================
-  // Environment & Weather Helpers
-  // =========================================================================
-  getThemeIndex(themeId) {
-    const idx = MAP_THEMES.findIndex((t) => t.id === themeId);
-    return idx >= 0 ? idx : 0;
-  }
-
-  getActiveTheme() {
-    return MAP_THEMES[this.getThemeIndex(this.activeThemeId)];
-  }
-
-  getActiveWeather() {
-    return WEATHER_TYPES.find((w) => w.id === this.activeWeatherId) || WEATHER_TYPES[0];
-  }
-
-  getActiveHazard() {
-    const base = getHazardProfile(this.activeThemeId, this.activeWeatherId);
-    const env = this.gameSettings?.environment || {};
-    const override = env.hazardOverride && env.hazardOverride !== "auto" ? env.hazardOverride : "";
-    let merged = { ...base };
-    if (override === "water") {
-      merged = { ...base, type: "water", name: "น้ำท่วมสูง", icon: "🌊", crestColor: "#38bdf8", bodyTop: "rgba(14,165,233,0.72)", bodyBottom: "rgba(3,105,161,0.94)" };
-    } else if (override === "lava") {
-      merged = { ...base, type: "lava", name: "ลาวาเดือด", icon: "🌋", crestColor: "#fb923c", bodyTop: "rgba(249,115,22,0.8)", bodyBottom: "rgba(153,27,27,0.95)" };
-    } else if (override === "acid") {
-      merged = { ...base, type: "acid", name: "บึงกรดพิษ", icon: "☣️", crestColor: "#a3e635", bodyTop: "rgba(132,204,22,0.75)", bodyBottom: "rgba(22,101,52,0.95)" };
-    }
-    if (env.hazardColor) {
-      merged.crestColor = env.hazardColor;
-    }
-    return merged;
-  }
-
-  getEffectiveGravity() {
-    return GRAVITY * (this.getActiveWeather().gravityMult || 1.0);
-  }
-
-  getEffectiveWindScale() {
-    return WIND_ACCEL_SCALE * (this.getActiveWeather().windMult || 1.0);
-  }
-
-  /**
-   * รีเซ็ตสถานะรันไทม์ทั้งหมดของสนามรบ ป้องกันผลแพ้/ชนะหรือระดับน้ำจากด่านเก่าค้างข้ามแมตช์
-   */
-  resetBattleRuntimeState() {
-    this.phase = "idle";
-    this.battleElapsed = 0;
-    this.hazardWarned60 = false;
-    this.hazardWarned120 = false;
-    this.hazardY = WORLD_HEIGHT - 6;
-    this.remoteHazardY = WORLD_HEIGHT - 6;
-    this.lastHazardSyncTs = 0;
-    this.projectiles = [];
-    this.particles = [];
-    this.floatingTexts = [];
-    this.supplyDrops = [];
-    this.currentShotHitAny = false;
-    this.lastShooterId = null;
-    this.isCharging = false;
-    this.chargeRatio = 0;
-    const modal = document.getElementById("battle-result-modal");
-    modal?.classList.add("hidden");
-  }
-
-  /**
-   * สุ่มฉากพื้นหลังและสภาพภูมิอากาศใหม่ทุกครั้งที่เริ่มแมตช์ พร้อมรีเซ็ตเวลาน้ำขึ้น 3 นาที (180 วินาที)
-   */
-  rollRandomEnvironment() {
-    const randTheme = MAP_THEMES[Math.floor(Math.random() * MAP_THEMES.length)];
-    const randWeather = WEATHER_TYPES[Math.floor(Math.random() * WEATHER_TYPES.length)];
-    this.activeThemeId = randTheme.id;
-    this.activeWeatherId = randWeather.id;
-    this.activeMatchId = null;
-    this.resetBattleRuntimeState();
-  }
-
-  // =========================================================================
-  // Clean Lobby Rendering
-  // =========================================================================
-  renderFirebaseBadge() {
-    const el = document.getElementById("firebase-status-badge");
-    if (!el) return;
-    if (isFirebaseConfigured) {
-      el.textContent = "🟢 Firebase Online";
-      el.className = "badge badge-online";
-    } else {
-      el.textContent = "🟡 Local Mode";
-      el.className = "badge badge-local";
-    }
-  }
-
-  getSelectedMobile() {
-    return (
-      this.catalog.players[this.profile.selectedMobileId] ||
-      Object.values(this.catalog.players)[0]
-    );
-  }
-
-  getNextCampaignMonster() {
-    const sorted = Object.values(this.catalog.monsters)
-      .filter((m) => Number(m.stage || 0) >= 1)
-      .sort((a, b) => Number(a.stage) - Number(b.stage));
-    if (sorted.length === 0) return null;
-    const nextStageNum = (this.profile.maxStageCleared || 0) + 1;
-    return (
-      sorted.find((m) => Number(m.stage) === nextStageNum) ||
-      sorted[(nextStageNum - 1) % sorted.length]
-    );
-  }
-
-  renderCampaignBanner() {
-    const badgeEl = document.getElementById("campaign-progress-badge");
-    const titleEl = document.getElementById("campaign-boss-title");
-    const nextMon = this.getNextCampaignMonster();
-    if (!nextMon) return;
-
-    const stg = Number(nextMon.stage || 1);
-    const tierLabel = nextMon.tier === "boss" ? "👑 BOSS" : "💀 MINIBOSS";
-    const skillMeta = SKILLS_META[nextMon.skillType] || SKILLS_META.aoe;
-
-    if (badgeEl) {
-      badgeEl.textContent = `CAMPAIGN • ด่านปัจจุบัน #${stg} (เคลียร์แล้ว ${this.profile.maxStageCleared || 0} ด่าน)`;
-    }
-    if (titleEl) {
-      titleEl.textContent = `${tierLabel}: ${nextMon.name} (HP ${nextMon.hp} • สกิล ${skillMeta.icon} ${skillMeta.shortName})`;
-    }
-  }
-
-  renderLobbyProfile() {
-    const nameInput = document.getElementById("pilot-name-input");
-    if (nameInput && nameInput.value !== this.profile.name) {
-      nameInput.value = this.profile.name;
-    }
-
-    const mobile = this.getSelectedMobile();
-    const lvEl = document.getElementById("pilot-level-text");
-    const expFill = document.getElementById("pilot-exp-fill");
-    const expText = document.getElementById("pilot-exp-text");
-    const classNameEl = document.getElementById("pilot-class-name");
-    const statsEl = document.getElementById("pilot-mobile-stats");
-    const promoteBtn = document.getElementById("btn-promote-class");
-
-    if (lvEl) lvEl.textContent = `LV.${this.profile.level}`;
-    if (expFill) {
-      const pct = Math.min(100, Math.round((this.profile.exp / this.profile.expToNext) * 100));
-      expFill.style.width = `${pct}%`;
-    }
-    if (expText) expText.textContent = `EXP ${this.profile.exp} / ${this.profile.expToNext}`;
-
-    if (mobile) {
-      const skillMeta = SKILLS_META[mobile.skillType] || SKILLS_META.shield;
-      if (classNameEl) classNameEl.textContent = `${mobile.name} (Tier ${mobile.classTier || 1})`;
-      if (statsEl) {
-        statsEl.innerHTML = `
-          <span>❤️ HP ${mobile.hp}</span>
-          <span>💥 ATK ${mobile.attackPower}</span>
-          <span>⭕ รัศมี ${mobile.blastRadius}</span>
-          <span>⛽ เดิน ${mobile.moveFuel}</span>
-          <span>${skillMeta.icon} ${skillMeta.shortName}</span>
-        `;
+  startLobbyPreviewLoop() {
+    if (this.lobbyRafId) return;
+    const tick = () => {
+      if (!this.battleActive) {
+        this.renderLobbyPreview();
       }
-
-      if (promoteBtn) {
-        const nextMobile = mobile.nextClassId ? this.catalog.players[mobile.nextClassId] : null;
-        if (nextMobile) {
-          promoteBtn.classList.remove("hidden");
-          const canPromote = this.profile.level >= (mobile.promoteLevel || 3);
-          promoteBtn.disabled = !canPromote;
-          promoteBtn.textContent = canPromote
-            ? `✨ อัปคลาสเป็น ${nextMobile.name}!`
-            : `🔒 อัปคลาสเป็น ${nextMobile.name} (LV.${mobile.promoteLevel})`;
-        } else {
-          promoteBtn.classList.add("hidden");
-        }
-      }
-    }
+      this.lobbyRafId = requestAnimationFrame(tick);
+    };
+    this.lobbyRafId = requestAnimationFrame(tick);
   }
 
-  renderLobbyPreview() {
-    if (!this.previewCtx) return;
-    const ctx = this.previewCtx;
-    const w = this.previewCanvas.width;
-    const h = this.previewCanvas.height;
-    const theme = this.getActiveTheme();
-
-    // จำลองพื้นหลังฉากที่ผู้เล่นเลือกไว้ให้ดูในกรอบพรีวิวเลย!
-    const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, theme.skyTop);
-    bg.addColorStop(1, theme.skyBottom);
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, w, h);
-
-    // เนินดินนีออนในกรอบพรีวิว
-    ctx.fillStyle = theme.midColor;
-    ctx.fillRect(0, h * 0.78, w, h * 0.22);
-    ctx.strokeStyle = theme.rimColor;
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.moveTo(0, h * 0.78);
-    ctx.lineTo(w, h * 0.78);
-    ctx.stroke();
-
-    const mobile = this.getSelectedMobile();
-    if (!mobile) return;
-    drawLayeredChibi(ctx, {
-      x: w / 2,
-      y: h * 0.78,
-      facing: 1,
-      aimAngle: 38,
-      bodyUrl: mobile.bodyUrl,
-      headUrl: this.reactionHeads.urls.idle,
-      spriteUrl: mobile.spriteUrl,
-      headTransform: mobile.headTransform,
-      reaction: "idle",
-      drawCannon: true,
-      scale: 1.28,
-      time: this.time,
-      team: 0
+  initHeadStudio() {
+    this.headStudio = new HeadStudioController(() => {
+      this.renderLobbyPreview();
+      this.showToast("บันทึกหัวจิบิเรียบร้อย!");
     });
   }
 
-  renderMobileSelector() {
-    const container = document.getElementById("mobile-selector-list");
-    if (!container) return;
-    const mobiles = Object.values(this.catalog.players).sort(
-      (a, b) => (a.classTier || 1) - (b.classTier || 1)
-    );
-    container.innerHTML = "";
-    mobiles.forEach((m) => {
-      const unlocked = this.profile.level >= (m.unlockLevel || 1);
-      const selected = this.profile.selectedMobileId === m.id;
-      const skillMeta = SKILLS_META[m.skillType] || SKILLS_META.shield;
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = `mobile-card ${selected ? "selected" : ""} ${unlocked ? "" : "locked"}`;
-      card.innerHTML = `
-        <img src="${m.bodyUrl || m.spriteUrl}" alt="${m.name}" />
-        <div class="mobile-card-info">
-          <strong>${m.name}</strong>
-          <small>${skillMeta.icon} ${skillMeta.shortName} • HP ${m.hp} • ATK ${m.attackPower}</small>
-          ${unlocked ? `<span class="tier-pill">Tier ${m.classTier || 1}</span>` : `<span class="lock-pill">🔒 LV.${m.unlockLevel}</span>`}
-        </div>
-      `;
-      card.addEventListener("click", () => {
-        if (!unlocked) {
-          this.showToast(`ต้องถึงเลเวล ${m.unlockLevel} ก่อนจึงจะปลดล็อก ${m.name}`);
-          return;
-        }
-        this.profile.selectedMobileId = m.id;
-        savePlayerProfile(this.profile);
-        this.renderLobbyProfile();
-        this.renderMobileSelector();
-      });
-      container.appendChild(card);
-    });
-  }
-
-  async refreshLeaderboard() {
-    const listEl = document.getElementById("leaderboard-list");
-    if (!listEl) return;
-    listEl.innerHTML = `<div class="muted-msg">กำลังโหลดทำเนียบผู้เล่นที่เก่งที่สุด...</div>`;
-    const rows = await fetchLeaderboard(15);
-    if (rows.length === 0) {
-      listEl.innerHTML = `<div class="muted-msg">ยังไม่มีสถิติผู้เล่น กด "เริ่มเกมลุยด่านทันที" เพื่อขึ้นครองอันดับ #1 คนแรก!</div>`;
-      return;
-    }
-    const medalFor = (i) => (i === 0 ? "🥇 #1" : i === 1 ? "🥈 #2" : i === 2 ? "🥉 #3" : `#${i + 1}`);
-    listEl.innerHTML = rows
-      .map(
-        (r, idx) => `
-      <div class="lb-row ${idx < 3 ? `top-${idx + 1}` : ""}">
-        <span class="lb-rank">${medalFor(idx)}</span>
-        <img class="lb-avatar" src="${r.headUrl || createDefaultHeadDataUrl()}" alt="" />
-        <div class="lb-info">
-          <strong>${r.name} ${idx === 0 ? "👑" : ""}</strong>
-          <small>LV.${r.level || 1} ${r.className || ""} • เคลียร์ด่าน ${r.maxStage || 0}</small>
-        </div>
-        <div class="lb-score">
-          <strong>${(r.score || 0).toLocaleString()} แต้ม</strong>
-          <small>${r.wins || 0} ชนะ</small>
-        </div>
-      </div>
-    `
-      )
-      .join("");
-  }
-
-  renderOnlineRooms(rooms) {
-    const countEl = document.getElementById("online-room-count");
-    const activeCount = Array.isArray(rooms) ? rooms.length : 0;
-    if (countEl) countEl.textContent = `${activeCount}`;
-
-    const createBtn = document.getElementById("btn-create-room");
-    if (createBtn) {
-      const full = activeCount >= MAX_ACTIVE_ROOMS;
-      createBtn.disabled = full;
-      createBtn.textContent = full ? `ห้องเต็ม (${MAX_ACTIVE_ROOMS}/${MAX_ACTIVE_ROOMS})` : "สร้างห้องออนไลน์";
-    }
-
-    const el = document.getElementById("online-rooms-list");
-    if (!el) return;
-    if (!rooms || rooms.length === 0) {
-      el.innerHTML = `<div class="muted-msg">ยังไม่มีห้องออนไลน์ กด "สร้างห้องออนไลน์" เพื่อเปิดห้องดวลได้เลย! (จำกัดสูงสุด ${MAX_ACTIVE_ROOMS} ห้อง)</div>`;
-      return;
-    }
-    el.innerHTML = "";
-    rooms.forEach((r) => {
-      const count = Object.keys(r.players || {}).length;
-      const row = document.createElement("div");
-      row.className = "room-row";
-      row.innerHTML = `
-        <div>
-          <strong>ห้อง ${r.roomId}</strong> (${r.mode})
-          <small>• ผู้เล่น ${count}/${r.maxPlayers || 2} • ${r.status === "waiting" ? "รอผู้เล่น" : "กำลังแข่ง"}</small>
-        </div>
-        <button type="button" class="btn btn-primary btn-sm" ${r.status !== "waiting" || count >= (r.maxPlayers || 2) ? "disabled" : ""}>เข้าร่วม</button>
-      `;
-      row.querySelector("button")?.addEventListener("click", () => this.handleJoinOnlineRoom(r.roomId));
-      el.appendChild(row);
-    });
-  }
-
-  bindLobbyEvents() {
-    document.querySelectorAll("[data-lobby-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const tab = btn.dataset.lobbyTab;
-        document.querySelectorAll("[data-lobby-tab]").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        document.querySelectorAll(".lobby-tab-panel").forEach((p) => p.classList.add("hidden"));
-        document.getElementById(`panel-${tab}`)?.classList.remove("hidden");
-        if (tab === "play") this.refreshLeaderboard();
-      });
+  bindUI() {
+    // Portrait Dismiss & Fullscreen
+    document.getElementById("btn-dismiss-portrait")?.addEventListener("click", () => {
+      document.getElementById("portrait-guide-banner")?.classList.add("hidden");
     });
 
-    document.getElementById("btn-refresh-lb")?.addEventListener("click", () => {
-      this.refreshLeaderboard();
-    });
-
-    document.getElementById("pilot-name-input")?.addEventListener("change", (e) => {
-      this.profile.name = e.target.value.trim() || "Commander";
-      savePlayerProfile(this.profile);
-    });
-
-    document.getElementById("btn-open-head-studio")?.addEventListener("click", () => {
-      this.headStudio.open();
-    });
-
-    // Class Advancement
-    document.getElementById("btn-promote-class")?.addEventListener("click", () => {
-      const mobile = this.getSelectedMobile();
-      const nextMobile = mobile?.nextClassId ? this.catalog.players[mobile.nextClassId] : null;
-      if (!nextMobile || this.profile.level < (mobile.promoteLevel || 3)) return;
-
-      this.profile.selectedMobileId = nextMobile.id;
-      savePlayerProfile(this.profile);
-      this.sfx.playSkill();
-      this.renderLobbyProfile();
-      this.renderMobileSelector();
-      this.showToast(`🎉 อัปคลาสเป็น ${nextMobile.name} สำเร็จ! (คงหัวคนจริงไว้เหมือนเดิม)`);
-    });
-
-    // Launch Campaign immediately (no stage picker clutter!)
-    document.getElementById("btn-start-campaign")?.addEventListener("click", () => {
-      const mon = this.getNextCampaignMonster();
-      if (mon) this.startSinglePlayerStage(mon);
-    });
-
-    // Local 1v1 Hotseat
-    document.getElementById("btn-hotseat-1v1")?.addEventListener("click", () => {
-      this.startHotseatBattle();
-    });
-
-    // Online Multiplayer
-    document.getElementById("btn-create-room")?.addEventListener("click", () => this.handleCreateOnlineRoom());
-    document.getElementById("btn-join-room")?.addEventListener("click", () => {
-      const code = document.getElementById("join-room-code")?.value || "";
-      if (code.trim()) this.handleJoinOnlineRoom(code.trim());
-    });
-    document.getElementById("btn-room-start")?.addEventListener("click", async () => {
-      if (!this.activeOnlineRoom) return;
-      try {
-        this.rollRandomEnvironment();
-        await this.mp.startRoomBattle(this.activeOnlineRoom, {
-          themeId: this.activeThemeId,
-          weatherId: this.activeWeatherId
-        });
-      } catch (err) {
-        this.showToast(err.message);
-      }
-    });
-    document.getElementById("btn-room-leave")?.addEventListener("click", async () => {
-      await this.mp.leaveRoom();
-      this.activeOnlineRoom = null;
-      this.activeMatchId = null;
-      document.getElementById("room-waiting-box")?.classList.add("hidden");
-    });
-
-    // Top-right Battle Quick Buttons (Fullscreen+Landscape, Sound, Settings/Weather Modal, Exit)
-    const toggleLandscapeFullscreen = async () => {
+    const toggleFullscreen = async () => {
       try {
         if (!document.fullscreenElement) {
           await document.documentElement.requestFullscreen();
-          if (screen.orientation && screen.orientation.lock) {
-            await screen.orientation.lock("landscape").catch(() => {});
+          if (screen.orientation?.lock) {
+            screen.orientation.lock("landscape").catch(() => {});
           }
         } else {
           await document.exitFullscreen();
         }
       } catch {
-        this.showToast("กรุณาหมุนโทรศัพท์เป็นแนวนอนเพื่อมุมมองที่ดีที่สุด");
+        this.showToast("เบราว์เซอร์นี้ไม่รองรับ Fullscreen อัตโนมัติ");
       }
     };
-    document.getElementById("btn-request-fullscreen")?.addEventListener("click", toggleLandscapeFullscreen);
-    document.getElementById("btn-fullscreen-hud")?.addEventListener("click", toggleLandscapeFullscreen);
 
-    document.getElementById("btn-toggle-sound")?.addEventListener("click", (e) => {
-      this.sfx.muted = !this.sfx.muted;
-      e.currentTarget.textContent = this.sfx.muted ? "🔇" : "🔊";
+    document.getElementById("btn-request-fullscreen")?.addEventListener("click", toggleFullscreen);
+    document.getElementById("btn-lobby-fullscreen")?.addEventListener("click", toggleFullscreen);
+    document.getElementById("btn-fullscreen-hud")?.addEventListener("click", toggleFullscreen);
+
+    // Lobby Tabs
+    document.querySelectorAll("[data-lobby-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tab = btn.dataset.lobbyTab;
+        document.querySelectorAll("[data-lobby-tab]").forEach((b) => b.classList.toggle("active", b === btn));
+        document.getElementById("panel-play")?.classList.toggle("hidden", tab !== "play");
+        document.getElementById("panel-multi")?.classList.toggle("hidden", tab !== "multi");
+        if (tab === "multi") this.refreshOpenRooms();
+      });
     });
 
-    // Exit / Result buttons
-    document.getElementById("btn-exit-battle")?.addEventListener("click", () => this.returnToLobby());
-    document.getElementById("btn-result-lobby")?.addEventListener("click", () => this.returnToLobby());
+    // Player Name Input -> Real-time DB Allow Check
+    const nameInput = document.getElementById("pilot-name-input");
+    if (nameInput) {
+      nameInput.value = this.profile.name || "";
+      nameInput.addEventListener("input", () => {
+        this.profile.name = nameInput.value.trim();
+        savePlayerProfile(this.profile);
+        this.updateNameAuthUI();
+      });
+    }
+
+    document.getElementById("btn-open-head-studio")?.addEventListener("click", () => {
+      this.headStudio?.open();
+    });
+
+    document.getElementById("btn-promote-class")?.addEventListener("click", () => {
+      this.tryManualPromote();
+    });
+
+    document.getElementById("btn-start-campaign")?.addEventListener("click", () => {
+      this.startSinglePlayerStage(this.profile.stage || 1);
+    });
+
+    document.getElementById("btn-refresh-lb")?.addEventListener("click", () => this.refreshLeaderboard());
+
+    // Multiplayer
+    document.getElementById("btn-create-room")?.addEventListener("click", () => this.handleCreateRoom());
+    document.getElementById("btn-join-room")?.addEventListener("click", () => {
+      const code = document.getElementById("join-room-code")?.value || "";
+      this.handleJoinRoom(code);
+    });
+    document.getElementById("btn-room-leave")?.addEventListener("click", () => this.handleLeaveRoom());
+    document.getElementById("btn-room-start")?.addEventListener("click", () => {
+      this.mp.startMatch(this.profile.stage || 1);
+    });
+
+    // Battle HUD Buttons
+    document.getElementById("btn-toggle-sound")?.addEventListener("click", (e) => {
+      this.soundEnabled = !this.soundEnabled;
+      e.currentTarget.textContent = this.soundEnabled ? "🔊" : "🔇";
+      if (!this.soundEnabled) {
+        this.bgmAudio?.pause();
+        this.ambientAudio?.pause();
+      } else {
+        this.bgmAudio?.play().catch(() => {});
+        this.ambientAudio?.play().catch(() => {});
+      }
+    });
+    document.getElementById("btn-exit-battle")?.addEventListener("click", () => this.exitBattleToLobby());
+
+    const atkBtn = document.getElementById("btn-act-attack");
+    atkBtn?.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      atkBtn.setPointerCapture?.(e.pointerId);
+      this.handleAttackPress();
+    });
+    atkBtn?.addEventListener("pointerup", (e) => {
+      e.preventDefault();
+      this.handleAttackRelease();
+    });
+    atkBtn?.addEventListener("pointercancel", () => {
+      this.handleAttackRelease();
+    });
+    document.getElementById("btn-act-skill")?.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      this.triggerPlayerSkill();
+    });
+
+    // Result Modal
     document.getElementById("btn-result-next")?.addEventListener("click", () => {
       document.getElementById("battle-result-modal")?.classList.add("hidden");
-      if (this.mode === "single") {
-        const nextMon = this.getNextCampaignMonster();
-        if (nextMon) this.startSinglePlayerStage(nextMon);
-        else this.returnToLobby();
-      } else if (this.mode === "hotseat") {
-        this.startHotseatBattle();
-      } else {
-        this.returnToLobby();
-      }
+      const nextStage = (this.state.stage || 1) + 1;
+      this.profile.stage = nextStage;
+      savePlayerProfile(this.profile);
+      this.startSinglePlayerStage(nextStage);
     });
-  }
-
-  buildOnlinePlayerPayload() {
-    this.reactionHeads = loadActiveReactionHeads();
-    const mobile = this.getSelectedMobile();
-    return {
-      name: this.profile.name,
-      level: this.profile.level,
-      mobileId: mobile.id,
-      className: mobile.name,
-      maxHp: mobile.hp,
-      hp: mobile.hp,
-      attackPower: mobile.attackPower,
-      blastRadius: mobile.blastRadius,
-      moveFuel: mobile.moveFuel,
-      chargeShotMultiplier: mobile.chargeShotMultiplier || 1.45,
-      skillType: mobile.skillType,
-      skillCooldown: mobile.skillCooldown || 3,
-      skillDuration: mobile.skillDuration || 2,
-      skillValue: mobile.skillValue || 45,
-      shot2Type: mobile.shot2Type || "pierce",
-      bodyUrl: mobile.bodyUrl || "",
-      spriteUrl: mobile.spriteUrl || "",
-      headTransform: mobile.headTransform || { offsetX: 0, offsetY: -36, scale: 0.92, rotation: 0 },
-      headUrl: this.reactionHeads.urls.idle,
-      reactionHeads: this.reactionHeads.urls
-    };
-  }
-
-  async handleCreateOnlineRoom() {
-    const mode = document.getElementById("mp-mode-select")?.value || "1v1";
-    this.rollRandomEnvironment();
-    try {
-      const roomId = await this.mp.createRoom(mode, this.buildOnlinePlayerPayload(), {
-        themeIndex: this.getThemeIndex(this.activeThemeId),
-        themeId: this.activeThemeId,
-        weatherId: this.activeWeatherId
-      });
-      this.enterOnlineWaitingRoom(roomId);
-    } catch (err) {
-      this.showToast(err.message);
-    }
-  }
-
-  async handleJoinOnlineRoom(roomId) {
-    try {
-      const joined = await this.mp.joinRoom(roomId, this.buildOnlinePlayerPayload());
-      this.enterOnlineWaitingRoom(joined);
-    } catch (err) {
-      this.showToast(err.message);
-    }
-  }
-
-  enterOnlineWaitingRoom(roomId) {
-    const box = document.getElementById("room-waiting-box");
-    const codeEl = document.getElementById("waiting-room-code");
-    if (box) box.classList.remove("hidden");
-    if (codeEl) codeEl.textContent = roomId;
-
-    this.mp.subscribeCurrentRoom((room) => {
-      if (!room) {
-        box?.classList.add("hidden");
-        if (this.mode === "multiplayer") {
-          this.showToast("ห้องถูกปิดแล้ว");
-          this.returnToLobby();
-        }
-        return;
-      }
-      this.activeOnlineRoom = room;
-      const players = Object.values(room.players || {});
-      const listEl = document.getElementById("waiting-room-players");
-      if (listEl) {
-        listEl.innerHTML = players
-          .map(
-            (p) => `
-          <div class="waiting-player-pill team-${p.team}">
-            <img src="${p.headUrl || createDefaultHeadDataUrl()}" alt="" />
-            <span>${p.name} (${p.team === 0 ? "ALPHA" : "BETA"}) ${p.id === room.hostId ? "👑" : ""}</span>
-          </div>
-        `
-          )
-          .join("");
-      }
-
-      const startBtn = document.getElementById("btn-room-start");
-      if (startBtn) {
-        startBtn.classList.toggle("hidden", room.hostId !== this.mp.playerId);
-        startBtn.disabled = players.length < 2;
-      }
-
-      if (room.status === "playing") {
-        // หากเป็น matchId ใหม่ หรือเพิ่งเข้าฉากสู้ ให้รีเซ็ตด่านใหม่ทั้งหมด 100% ไม่เก็บผลจากด่านเก่า!
-        if (this.mode !== "multiplayer" || (room.matchId && room.matchId !== this.activeMatchId)) {
-          this.startMultiplayerBattle(room);
-        } else {
-          this.applyMultiplayerRoomSync(room);
-        }
-      } else if (
-        room.status === "ended" &&
-        this.mode === "multiplayer" &&
-        this.phase !== "ended" &&
-        (!room.matchId || room.matchId === this.activeMatchId) &&
-        room.winnerTeam !== null &&
-        room.winnerTeam !== undefined
-      ) {
-        this.applyMultiplayerRoomSync(room);
-        const myUnit = this.units.find((u) => u.id === this.mp.playerId);
-        const won = Boolean(myUnit && room.winnerTeam === myUnit.team);
-        this.finishBattle(won, room.winnerTeam);
-      }
-    });
-  }
-
-  // =========================================================================
-  // Battle Setup & Units
-  // =========================================================================
-  createUnitFromConfig(cfg, overrides = {}) {
-    const maxHp = Number(cfg.hp || 900);
-    return {
-      id: overrides.id || "u_" + Math.random().toString(36).slice(2, 8),
-      name: overrides.name || cfg.name || "Unit",
-      team: overrides.team ?? 0,
-      isAI: Boolean(overrides.isAI),
-      isLocalControl: Boolean(overrides.isLocalControl),
-      tier: cfg.tier || "player",
-      x: overrides.x ?? 250,
-      y: overrides.y ?? 100,
-      vy: 0,
-      facing: overrides.facing ?? 1,
-      angle: overrides.angle ?? 45,
-      slopeAngle: 0,
-      hp: maxHp,
-      maxHp,
-      attackPower: Number(cfg.attackPower || 200),
-      blastRadius: Number(cfg.blastRadius || 46),
-      moveFuel: Number(cfg.moveFuel || 100),
-      maxFuel: Number(cfg.moveFuel || 100),
-      chargeShotMultiplier: Number(cfg.chargeShotMultiplier || 1.45),
-      shot2Type: cfg.shot2Type || "pierce",
-      skillType: cfg.skillType || "shield",
-      skillCooldownMax: Number(cfg.skillCooldown || 3),
-      skillCooldownLeft: 0,
-      skillDuration: Number(cfg.skillDuration || 2),
-      skillValue: Number(cfg.skillValue || 45),
-      ssCharge: 0,
-      // 6-Slot Arsenal Ammo
-      ammo: {
-        cluster: 3,
-        laser: 3,
-        barrage: 1
-      },
-      bodyUrl: cfg.bodyUrl || "",
-      spriteUrl: cfg.spriteUrl || "",
-      customShootSoundUrl: cfg.customShootSoundUrl || "",
-      customBulletUrl: cfg.customBulletUrl || "",
-      headUrl: overrides.headUrl || cfg.headUrl || "",
-      reactionHeads: overrides.reactionHeads || null,
-      headTransform: cfg.headTransform || { offsetX: 0, offsetY: -36, scale: 0.92, rotation: 0 },
-      reaction: "idle",
-      hurtTimer: 0,
-      hitCount: 0,
-      alive: true,
-      statuses: {
-        stunTurns: 0,
-        slowTurns: 0,
-        shieldTurns: 0,
-        shieldReducePct: 0,
-        lifestealActive: false
-      }
-    };
-  }
-
-  async enterFullscreenLandscape() {
-    try {
-      const el = document.documentElement;
-      const req = el.requestFullscreen || el.webkitRequestFullscreen;
-      if (req && !document.fullscreenElement && !document.webkitFullscreenElement) {
-        await req.call(el);
-      }
-      if (screen.orientation && screen.orientation.lock) {
-        await screen.orientation.lock("landscape").catch(() => {});
-      }
-    } catch {
-      // บาง WebView ไม่รองรับ Fullscreen API แต่หน้าจอจะขยายเต็ม 100dvw/100dvh อัตโนมัติ
-    }
-  }
-
-  openBattleScreen() {
-    this.enterFullscreenLandscape();
-    document.getElementById("lobby-screen")?.classList.add("hidden");
-    document.getElementById("battle-screen")?.classList.remove("hidden");
-    document.getElementById("battle-result-modal")?.classList.add("hidden");
-  }
-
-  returnToLobby() {
-    if (document.fullscreenElement && document.exitFullscreen) {
-      document.exitFullscreen().catch(() => {});
-    }
-    if (this.mode === "multiplayer") {
-      if (this.phase === "ended") {
-        this.mp.destroyCurrentRoom();
-      } else {
-        this.mp.leaveRoom();
-      }
-      this.activeOnlineRoom = null;
-      this.activeMatchId = null;
-      document.getElementById("room-waiting-box")?.classList.add("hidden");
-    }
-    this.mode = "lobby";
-    this.resetBattleRuntimeState();
-    this.supplyDrops = [];
-    this.currentShotHitAny = false;
-    this.lastShooterId = null;
-    document.getElementById("battle-screen")?.classList.add("hidden");
-    document.getElementById("battle-result-modal")?.classList.add("hidden");
-    document.getElementById("lobby-screen")?.classList.remove("hidden");
-    this.renderLobbyProfile();
-    this.renderMobileSelector();
-    this.renderCampaignBanner();
-    this.refreshLeaderboard();
-  }
-
-  startSinglePlayerStage(monster) {
-    this.reactionHeads = loadActiveReactionHeads();
-    this.mode = "single";
-    this.currentStage = Number(monster.stage || 1);
-    this.currentMonster = monster;
-    this.turnNumber = 1;
-    this.rollRandomEnvironment();
-
-    this.terrain = new TerrainMap(
-      this.currentStage * 7919 + Math.floor(Math.random() * 500),
-      this.getThemeIndex(this.activeThemeId),
-      this.gameSettings?.environment
-    );
-
-    const mobile = this.getSelectedMobile();
-    const playerUnit = this.createUnitFromConfig(mobile, {
-      id: "player_1",
-      name: this.profile.name,
-      team: 0,
-      isAI: false,
-      isLocalControl: true,
-      x: 185,
-      angle: 52,
-      facing: 1,
-      headUrl: this.reactionHeads.urls.idle,
-      reactionHeads: this.reactionHeads.urls
+    document.getElementById("btn-result-lobby")?.addEventListener("click", () => {
+      document.getElementById("battle-result-modal")?.classList.add("hidden");
+      this.exitBattleToLobby();
     });
 
-    const bossUnit = this.createUnitFromConfig(monster, {
-      id: "enemy_boss",
-      name: monster.name,
-      team: 1,
-      isAI: true,
-      isLocalControl: false,
-      x: 935,
-      angle: 52,
-      facing: -1,
-      headUrl:
-        monster.headUrl ||
-        createDefaultHeadDataUrl({
-          accessory: monster.tier === "boss" ? "crown" : "horns"
-        })
+    // Keyboard Controls
+    window.addEventListener("keydown", (e) => {
+      if (!this.battleActive) return;
+      const k = e.key.toLowerCase();
+      this.keys.add(k);
+      if (k === " " || k === "k") {
+        e.preventDefault();
+        this.triggerPlayerJump();
+      } else if ((k === "j" || k === "z") && !e.repeat) {
+        this.handleAttackPress();
+      } else if (k === "q" || k === "u") {
+        this.triggerPlayerSkill();
+      }
+    });
+    window.addEventListener("keyup", (e) => {
+      const k = e.key.toLowerCase();
+      this.keys.delete(k);
+      if (this.battleActive && (k === "j" || k === "z")) {
+        this.handleAttackRelease();
+      }
     });
 
-    this.units = [playerUnit, bossUnit];
-    this.placeUnitsOnSurface();
-    this.turnOrder = [playerUnit.id, bossUnit.id];
-    this.turnIndex = 0;
-    this.projectiles = [];
-    this.particles = [];
-    this.floatingTexts = [];
-    this.supplyDrops = [];
-    this.currentShotHitAny = false;
-    this.lastShooterId = null;
-    this.wind = this.randomWind();
-
-    // รีเซ็ตของดรอปเมื่อเริ่มแมตช์ใหม่
-    this.supplyDrops = [];
-    this.openBattleScreen();
-    this.beginTurn();
-  }
-
-  startHotseatBattle() {
-    this.reactionHeads = loadActiveReactionHeads();
-    this.mode = "hotseat";
-    this.currentMonster = null;
-    this.turnNumber = 1;
-    this.rollRandomEnvironment();
-    this.terrain = new TerrainMap(
-      Math.floor(Math.random() * 99999),
-      this.getThemeIndex(this.activeThemeId),
-      this.gameSettings?.environment
-    );
-
-    const mobile = this.getSelectedMobile();
-    const p1 = this.createUnitFromConfig(mobile, {
-      id: "hotseat_p1",
-      name: this.profile.name,
-      team: 0,
-      isLocalControl: true,
-      x: 185,
-      angle: 52,
-      facing: 1,
-      headUrl: this.reactionHeads.urls.idle,
-      reactionHeads: this.reactionHeads.urls
-    });
-    const allMobiles = Object.values(this.catalog.players);
-    const p2Mobile = allMobiles[Math.floor(Math.random() * Math.min(4, allMobiles.length))] || mobile;
-    const p2 = this.createUnitFromConfig(p2Mobile, {
-      id: "hotseat_p2",
-      name: "CyberBot",
-      team: 1,
-      isLocalControl: true,
-      x: 935,
-      angle: 52,
-      facing: -1,
-      headUrl: createDefaultHeadDataUrl({ hair: "#dc2626", accessory: "horns" })
-    });
-
-    this.units = [p1, p2];
-    this.placeUnitsOnSurface();
-    this.turnOrder = [p1.id, p2.id];
-    this.turnIndex = 0;
-    this.projectiles = [];
-    this.particles = [];
-    this.floatingTexts = [];
-    this.supplyDrops = [];
-    this.currentShotHitAny = false;
-    this.lastShooterId = null;
-    this.wind = this.randomWind();
-
-    // รีเซ็ตของดรอปเมื่อเริ่มแมตช์ใหม่
-    this.supplyDrops = [];
-    this.openBattleScreen();
-    this.beginTurn();
-  }
-
-  startMultiplayerBattle(room) {
-    this.reactionHeads = loadActiveReactionHeads();
-    this.resetBattleRuntimeState();
-    this.mode = "multiplayer";
-    this.currentMonster = null;
-    this.activeMatchId = room.matchId || "m_live";
-    this.mp.lastProcessedShotId = null;
-    this.turnNumber = room.turnNumber || 1;
-    if (room.themeId) this.activeThemeId = room.themeId;
-    if (room.weatherId) this.activeWeatherId = room.weatherId;
-    const initHazard = typeof room.hazardY === "number" ? room.hazardY : WORLD_HEIGHT - 6;
-    this.hazardY = initHazard;
-    this.remoteHazardY = initHazard;
-
-    this.terrain = new TerrainMap(
-      room.mapSeed || 101,
-      this.getThemeIndex(this.activeThemeId),
-      this.gameSettings?.environment
-    );
-    this.terrain.syncCraters(room.craters || []);
-
-    const players = Object.values(room.players || {});
-    this.units = players.map((p) => {
-      const mobile = this.catalog.players[p.mobileId] || this.getSelectedMobile();
-      return this.createUnitFromConfig(
-        {
-          ...mobile,
-          hp: p.maxHp || mobile.hp,
-          attackPower: p.attackPower || mobile.attackPower,
-          blastRadius: p.blastRadius || mobile.blastRadius,
-          moveFuel: p.moveFuel || mobile.moveFuel,
-          skillType: p.skillType || mobile.skillType,
-          bodyUrl: p.bodyUrl || mobile.bodyUrl,
-          spriteUrl: p.spriteUrl || mobile.spriteUrl,
-          headTransform: p.headTransform || mobile.headTransform
-        },
-        {
-          id: p.id,
-          name: p.name,
-          team: p.team ?? 0,
-          isAI: false,
-          isLocalControl: p.id === this.mp.playerId,
-          x: p.x ?? (p.team === 0 ? 190 : 930),
-          facing: p.facing ?? (p.team === 0 ? 1 : -1),
-          angle: p.angle ?? 52,
-          headUrl: p.headUrl,
-          reactionHeads: p.reactionHeads
-        }
-      );
-    });
-
-    this.placeUnitsOnSurface();
-    // ซิงก์ตำแหน่ง y บนยอดเนินเริ่มต้นของตัวเองขึ้น Firebase ทันที
-    const me = this.units.find((u) => u.id === this.mp.playerId);
-    if (me) {
-      this.mp.syncMyUnitState({
-        x: Math.round(me.x),
-        y: Math.round(me.y),
-        hp: me.maxHp,
-        alive: true,
-        hitCount: 0
-      });
-    }
-    this.turnOrder = room.turnOrder || this.units.map((u) => u.id);
-    this.turnIndex = room.turnIndex || 0;
-    this.wind = room.wind || 0;
-    this.projectiles = [];
-    this.particles = [];
-    this.floatingTexts = [];
-    this.supplyDrops = [];
-    this.currentShotHitAny = false;
-    this.lastShooterId = null;
-
-    // รีเซ็ตของดรอปเมื่อเริ่มแมตช์ใหม่
-    this.supplyDrops = [];
-    this.openBattleScreen();
-    this.beginTurn();
-  }
-
-  applyMultiplayerRoomSync(room) {
-    if (!room || this.mode !== "multiplayer") return;
-    if (room.mapSeed && room.mapSeed !== this.terrain.seed) {
-      this.activeThemeId = room.themeId || this.activeThemeId;
-      this.terrain = new TerrainMap(
-        room.mapSeed,
-        this.getThemeIndex(this.activeThemeId),
-        this.gameSettings?.environment
-      );
-    } else if (room.themeId && room.themeId !== this.activeThemeId) {
-      this.activeThemeId = room.themeId;
-      this.terrain.setThemeById(room.themeId);
-    }
-    if (room.weatherId && room.weatherId !== this.activeWeatherId) {
-      this.activeWeatherId = room.weatherId;
-    }
-    if (typeof room.hazardY === "number") {
-      this.remoteHazardY = room.hazardY;
-    }
-    this.terrain.syncCraters(room.craters || []);
-
-    const remotePlayers = room.players || {};
-    for (const unit of this.units) {
-      const rp = remotePlayers[unit.id];
-      if (!rp) continue;
-      if (unit.id !== this.mp.playerId) {
-        if (typeof rp.x === "number") unit.x = rp.x;
-        if (typeof rp.y === "number" && rp.y > 40 && rp.y < WORLD_HEIGHT + 25) {
-          unit.y = rp.y;
-        }
-        if (typeof rp.facing === "number") unit.facing = rp.facing;
-        if (typeof rp.angle === "number") unit.angle = rp.angle;
-        if (rp.reaction) unit.reaction = rp.reaction;
-      }
-      // ป้องกันค่า hp=0/alive=false ค้างจากเสี้ยววินาทีแรกตอนเริ่มเกมใหม่
-      if (this.phase !== "firing" && this.battleElapsed > 0.8) {
-        if (typeof rp.hp === "number") unit.hp = rp.hp;
-        if (typeof rp.hitCount === "number") unit.hitCount = rp.hitCount;
-        if (typeof rp.alive === "boolean") unit.alive = rp.alive;
-        if (rp.statuses) unit.statuses = { ...unit.statuses, ...rp.statuses };
-      }
-    }
-
-    if (
-      room.lastShot &&
-      room.lastShot.id &&
-      room.lastShot.id !== this.mp.lastProcessedShotId &&
-      room.lastShot.shooterId !== this.mp.playerId
-    ) {
-      this.mp.lastProcessedShotId = room.lastShot.id;
-      const shooter = this.units.find((u) => u.id === room.lastShot.shooterId);
-      if (shooter) {
-        shooter.x = room.lastShot.x;
-        shooter.y = room.lastShot.y;
-        shooter.angle = room.lastShot.angle;
-        shooter.facing = room.lastShot.facing;
-        this.spawnWeaponProjectiles(
-          shooter,
-          room.lastShot.power,
-          room.lastShot.weaponKey,
-          room.lastShot.skillType,
-          room.lastShot.wind
-        );
-      }
-    }
-
-    if (typeof room.turnIndex === "number" && room.turnIndex !== this.turnIndex && this.projectiles.length === 0) {
-      this.turnIndex = room.turnIndex;
-      this.turnNumber++;
-      this.wind = room.wind ?? this.wind;
-      this.beginTurn();
-    }
-  }
-
-  placeUnitsOnSurface() {
-    for (const u of this.units) {
-      u.y = this.terrain.findSurfaceY(u.x, 20);
-      u.slopeAngle = this.terrain.getSlopeAngle(u.x, u.y);
-      u.vy = 0;
-    }
-  }
-
-  randomWind() {
-    const stormBoost = this.activeWeatherId === "storm" ? 4 : 0;
-    const range = 9 + stormBoost;
-    return Math.floor(Math.random() * (range * 2 + 1)) - range;
-  }
-
-  getActiveUnit() {
-    const id = this.turnOrder[this.turnIndex % this.turnOrder.length];
-    return this.units.find((u) => u.id === id) || null;
-  }
-
-  // =========================================================================
-  // Turn Flow & 6-Slot Arsenal Logic
-  // =========================================================================
-  beginTurn() {
-    if (this.checkVictoryCondition()) return;
-
-    let guard = 0;
-    while (guard < this.turnOrder.length) {
-      const u = this.getActiveUnit();
-      if (u && u.alive) break;
-      this.turnIndex = (this.turnIndex + 1) % this.turnOrder.length;
-      guard++;
-    }
-
-    const active = this.getActiveUnit();
-    if (!active) return;
-
-    // เช็กว่าตัวละครยืนแช่ขอบน้ำท่วม / ลาวาอยู่หรือไม่ (โดนดาเมจเผา/จม 18% ต่อเทิร์น บีบให้ต้องปีนหนี!)
-    if (active.y >= this.hazardY - 3) {
-      const hz = this.getActiveHazard();
-      const burnDmg = Math.max(45, Math.round(active.maxHp * 0.18));
-      active.hp = Math.max(0, active.hp - burnDmg);
-      active.hitCount = (active.hitCount || 0) + 1;
-      active.hurtTimer = 2.2;
-      active.reaction = "hurt";
-      this.addFloatingText(active.x, active.y - 68, `${hz.icon} -${burnDmg}`, hz.crestColor, 20);
-      if (active.hp <= 0) {
-        active.alive = false;
-        this.spawnExplosionVFX(active.x, this.hazardY, 50, hz.crestColor);
-        this.addFloatingText(active.x, this.hazardY - 26, hz.koText, hz.crestColor, 24);
-        if (this.checkVictoryCondition()) return;
-        return this.beginTurn();
-      }
-    }
-
-    const weatherFuelMult = this.getActiveWeather().fuelMult || 1.0;
-    const slowMult = active.statuses.slowTurns > 0 ? 0.45 : 1.0;
-    active.moveFuel = Math.round(active.maxFuel * weatherFuelMult * slowMult);
-
-    if (active.skillCooldownLeft > 0) active.skillCooldownLeft--;
-    if (active.statuses.shieldTurns > 0) active.statuses.shieldTurns--;
-
-    // ปล่อยของดรอป (Supply Crate ร่มชูชีพ) ลงมาช่วยผู้เล่นทุกๆ 2 เทิร์น!
-    if (this.turnNumber >= 2 && this.turnNumber % 2 === 0 && this.supplyDrops.length < 3) {
-      this.spawnSupplyDrop();
-    }
-
-    this.phase = "aim";
-    this.turnTimer = 20;
-    this.isCharging = false;
-    this.chargeRatio = 0;
-
-    // Auto-fallback to Slot 1 Cannon if previous slot has 0 ammo
-    if (!this.isWeaponSlotUsable(active, this.selectedWeaponSlot)) {
-      this.selectedWeaponSlot = 1;
-    }
-
-    this.updateBattleHUD();
-
-    if (active.statuses.stunTurns > 0) {
-      this.addFloatingText(active.x, active.y - 84, "⚡ STUNNED! (ขยับ/ปรับมุมไม่ได้)", "#facc15", 16);
-    }
-
-    if (active.isAI && this.mode === "single") {
-      setTimeout(() => this.runAITurn(active), 900);
-    }
+    window.addEventListener("resize", () => this.renderer?.resize());
   }
 
   /**
-   * ปล่อยกล่องไอเทมช่วยเหลือติดร่มชูชีพลงมาจากฟ้า (เดินชนหรือยิงใส่กล่องเพื่อเก็บได้ทันที!)
+   * Virtual Joystick ลื่นไหล (Pointer Events + pointer capture + deadzone + rAF)
    */
-  spawnSupplyDrop() {
-    const catalog = [
-      { type: "heal", icon: "💚", label: "+320 HP", color: "#4ade80" },
-      { type: "atk", icon: "🔥", label: "ATK +50%", color: "#fb923c" },
-      { type: "shield", icon: "🛡️", label: "โล่พลังงาน", color: "#38bdf8" },
-      { type: "ss", icon: "☢️", label: "MEGA 100%", color: "#f43f5e" },
-      { type: "ammo", icon: "🎁", label: "+กระสุนพิเศษ", color: "#facc15" }
-    ];
-    const pick = catalog[Math.floor(Math.random() * catalog.length)];
-    // สุ่มจุดตกทั้งฝั่งซ้าย กลางเนิน หรือฝั่งขวา
-    const dropX = Math.round(135 + Math.random() * (WORLD_WIDTH - 270));
-    this.supplyDrops.push({
-      id: "drop_" + Date.now() + "_" + Math.floor(Math.random() * 999),
-      x: dropX,
-      y: -25,
-      vy: 68,
-      landed: false,
-      ...pick
-    });
-    this.showToast(`🪂 กล่องไอเทม (${pick.icon} ${pick.label}) กำลังร่อนร่มชูชีพลงมา! เดินเก็บหรือยิงใส่กล่องได้เลย`);
-  }
-
-  collectSupplyCrate(unit, crate) {
-    if (!unit || !unit.alive) return;
-    this.sfx.playPickup();
-    if (crate.type === "heal") {
-      const heal = 320;
-      unit.hp = Math.min(unit.maxHp, unit.hp + heal);
-      unit.hitCount = Math.max(0, (unit.hitCount || 0) - 1);
-      this.addFloatingText(unit.x, unit.y - 86, `💚 +${heal} HP!`, "#4ade80", 20);
-    } else if (crate.type === "atk") {
-      unit.statuses.atkBoost = true;
-      this.addFloatingText(unit.x, unit.y - 86, "🔥 พลังยิงนัดหน้า +50%!", "#fb923c", 20);
-    } else if (crate.type === "shield") {
-      unit.statuses.shieldTurns = 2;
-      unit.statuses.shieldReducePct = 50;
-      this.addFloatingText(unit.x, unit.y - 86, "🛡️ ได้รับโล่ลดดาเมจ 50%!", "#38bdf8", 20);
-    } else if (crate.type === "ss") {
-      unit.ssCharge = 100;
-      this.addFloatingText(unit.x, unit.y - 86, "☢️ MEGA SS เต็ม 100%!", "#f43f5e", 21);
-    } else {
-      unit.ammo.cluster += 2;
-      unit.ammo.laser += 2;
-      unit.ammo.barrage += 1;
-      this.addFloatingText(unit.x, unit.y - 86, "🎁 เติมอาวุธพิเศษเต็มพิกัด!", "#fde047", 20);
-    }
-    this.spawnExplosionVFX(crate.x, crate.y - 12, 28, crate.color);
-    this.updateBattleHUD();
-  }
-
-  isWeaponSlotUsable(unit, slot) {
-    if (!unit) return false;
-    if (slot === 1) return true; // Cannon (∞)
-    if (slot === 2) return unit.ammo.cluster > 0;
-    if (slot === 3) return unit.ammo.laser > 0;
-    if (slot === 4) return unit.skillCooldownLeft <= 0;
-    if (slot === 5) return unit.ssCharge >= 100;
-    if (slot === 6) return unit.ammo.barrage > 0;
-    return false;
-  }
-
-  selectWeaponSlot(slot) {
-    const active = this.getActiveUnit();
-    if (!active || !active.isLocalControl || this.phase !== "aim") return;
-    if (!this.isWeaponSlotUsable(active, slot)) {
-      this.showToast(slot === 5 ? "เกจ Mega (SS) ยังไม่เต็ม 100%" : "กระสุนหมดหรือสกิลกำลังคูลดาวน์");
-      return;
-    }
-
-    // ถ้า Slot 4 เป็นสกิลกางโล่ (shield) กดแล้วเปิดโล่ทันที!
-    if (slot === 4 && active.skillType === "shield") {
-      this.activateSelfSkill(active);
-      this.selectedWeaponSlot = 1;
-      this.updateBattleHUD();
-      return;
-    }
-
-    this.selectedWeaponSlot = slot;
-    this.sfx.playSkill();
-    this.updateBattleHUD();
-  }
-
-  runAITurn(ai) {
-    if (this.phase !== "aim" || this.getActiveUnit()?.id !== ai.id || !ai.alive) return;
-
-    const targets = this.units.filter((u) => u.alive && u.team !== ai.team);
-    if (targets.length === 0) return;
-    const target = targets[Math.floor(Math.random() * targets.length)];
-
-    if (ai.statuses.stunTurns <= 0 && ai.moveFuel > 15) {
-      const stepDir = Math.random() > 0.5 ? 1 : -1;
-      for (let i = 0; i < 10; i++) {
-        const res = this.terrain.tryMoveHorizontal(ai.x, ai.y, stepDir * 2.5);
-        if (res.moved) {
-          ai.x = res.x;
-          ai.y = res.y;
-          ai.moveFuel = Math.max(0, ai.moveFuel - 2.5);
-        }
-      }
-      ai.slopeAngle = this.terrain.getSlopeAngle(ai.x, ai.y);
-    }
-
-    let weaponKey = "cannon";
-    let useSkillType = null;
-
-    if (ai.ssCharge >= 100) {
-      weaponKey = "mega";
-      ai.ssCharge = 0;
-    } else if (ai.skillCooldownLeft <= 0 && Math.random() < 0.65) {
-      if (ai.skillType === "shield") {
-        this.activateSelfSkill(ai);
-      } else {
-        weaponKey = ai.skillType === "aoe" ? "barrage" : "skill_shot";
-        useSkillType = ai.skillType;
-        ai.skillCooldownLeft = ai.skillCooldownMax;
-        if (useSkillType === "lifesteal") ai.statuses.lifestealActive = true;
-      }
-    } else if (ai.ammo.cluster > 0 && Math.random() < 0.38) {
-      weaponKey = "cluster";
-      ai.ammo.cluster--;
-    } else if (ai.ammo.laser > 0 && target.statuses.shieldTurns > 0) {
-      weaponKey = "laser";
-      ai.ammo.laser--;
-    }
-
-    const inaccuracy = Math.max(0.05, 0.24 - this.currentStage * 0.0045);
-    if (ai.statuses.stunTurns <= 0) {
-      const sol = solveAIShot({
-        shooterX: ai.x,
-        shooterY: ai.y,
-        targetX: target.x,
-        targetY: target.y,
-        wind: this.wind,
-        terrain: this.terrain,
-        gravity: this.getEffectiveGravity(),
-        windScale: this.getEffectiveWindScale(),
-        inaccuracy
-      });
-      ai.facing = sol.facing;
-      ai.angle = sol.angle;
-
-      ai.reaction = "charging";
-      setTimeout(() => {
-        if (this.phase !== "aim" || !ai.alive) return;
-        ai.reaction = this.getBaseReaction(ai);
-        this.executeShot(ai, sol.power, weaponKey, useSkillType);
-      }, 620);
-    } else {
-      this.executeShot(ai, 0.52 + Math.random() * 0.22, weaponKey, useSkillType);
-    }
-  }
-
-  activateSelfSkill(unit) {
-    if (unit.skillType === "shield") {
-      unit.statuses.shieldTurns = unit.skillDuration || 2;
-      unit.statuses.shieldReducePct = unit.skillValue || 45;
-      unit.skillCooldownLeft = unit.skillCooldownMax;
-      this.sfx.playSkill();
-      this.addFloatingText(unit.x, unit.y - 86, `🛡️ SHIELD ${unit.statuses.shieldReducePct}%!`, "#38bdf8", 18);
-      if (this.mode === "multiplayer" && unit.id === this.mp.playerId) {
-        this.mp.syncMyUnitState({ statuses: unit.statuses });
-      }
-      this.updateBattleHUD();
-    }
-  }
-
-  handleCleanseAction() {
-    const active = this.getActiveUnit();
-    if (!active || !active.isLocalControl || this.phase !== "aim") return;
-    if (active.statuses.stunTurns <= 0 && active.statuses.slowTurns <= 0) return;
-    active.statuses.stunTurns = 0;
-    active.statuses.slowTurns = 0;
-    active.moveFuel = Math.round(active.moveFuel * 0.5);
-    this.sfx.playSkill();
-    this.addFloatingText(active.x, active.y - 88, "✨ CLEANSE! ล้างสถานะสำเร็จ", "#4ade80", 17);
-    this.updateBattleHUD();
-  }
-
-  // =========================================================================
-  // Firing & Destructible Explosions
-  // =========================================================================
-  fireSelectedSlot(unit, powerRatio) {
-    let weaponKey = "cannon";
-    let skillType = null;
-
-    if (this.selectedWeaponSlot === 2 && unit.ammo.cluster > 0) {
-      weaponKey = "cluster";
-      unit.ammo.cluster--;
-    } else if (this.selectedWeaponSlot === 3 && unit.ammo.laser > 0) {
-      weaponKey = "laser";
-      unit.ammo.laser--;
-    } else if (this.selectedWeaponSlot === 4 && unit.skillCooldownLeft <= 0) {
-      skillType = unit.skillType;
-      weaponKey = skillType === "aoe" ? "barrage" : "skill_shot";
-      unit.skillCooldownLeft = unit.skillCooldownMax;
-      if (skillType === "lifesteal") unit.statuses.lifestealActive = true;
-    } else if (this.selectedWeaponSlot === 5 && unit.ssCharge >= 100) {
-      weaponKey = "mega";
-      unit.ssCharge = 0;
-    } else if (this.selectedWeaponSlot === 6 && unit.ammo.barrage > 0) {
-      weaponKey = "barrage";
-      skillType = "aoe";
-      unit.ammo.barrage--;
-    }
-
-    this.selectedWeaponSlot = 1;
-    this.executeShot(unit, powerRatio, weaponKey, skillType);
-  }
-
-  executeShot(unit, powerRatio, weaponKey = "cannon", skillType = null) {
-    if (this.phase !== "aim") return;
-    this.phase = "firing";
-    this.isCharging = false;
-    this.lastPowerRatio = powerRatio;
-    if (unit.isLocalControl) {
-      this.hasFiredOnce = true;
-    }
-
-    if (this.mode === "multiplayer" && unit.id === this.mp.playerId) {
-      this.mp.broadcastShot({
-        shooterId: unit.id,
-        x: Math.round(unit.x),
-        y: Math.round(unit.y),
-        angle: Math.round(unit.angle),
-        facing: unit.facing,
-        power: Number(powerRatio.toFixed(3)),
-        weaponKey,
-        skillType,
-        wind: this.wind
-      });
-    }
-
-    this.spawnWeaponProjectiles(unit, powerRatio, weaponKey, skillType, this.wind);
-    this.updateBattleHUD();
-  }
-
-  spawnWeaponProjectiles(unit, powerRatio, weaponKey, skillType, wind) {
-    this.phase = "firing";
-    this.currentShotHitAny = false;
-    this.lastShooterId = unit.id;
-    const startX = unit.x + unit.facing * 24;
-    const startY = unit.y - 28;
-    const weatherDmgMult = this.getActiveWeather().damageMult || 1.0;
-    const boostMult = unit.statuses?.atkBoost ? 1.5 : 1.0;
-    if (unit.statuses) unit.statuses.atkBoost = false;
-    const isHeavy = weaponKey === "mega" || weaponKey === "barrage";
-    this.sfx.playShoot(isHeavy, unit.customShootSoundUrl);
-    const customTrail = this.gameSettings?.vfx?.trailColor || "";
-
-    const makeProj = (angleOffset, powerMult, dmgMult, radiusMult, customColor, extra = {}) => {
-      const { vx, vy } = computeLaunchVelocity(
-        Math.max(5, Math.min(88, unit.angle + angleOffset)),
-        unit.facing,
-        Math.min(1, powerRatio * powerMult)
-      );
-      return {
-        shooterId: unit.id,
-        x: startX,
-        y: startY,
-        vx,
-        vy,
-        wind,
-        weaponKey: weaponKey === "mega" ? "ss" : weaponKey,
-        shotType: weaponKey === "mega" ? "ss" : "normal",
-        skillType,
-        damage: unit.attackPower * dmgMult * weatherDmgMult * boostMult,
-        blastRadius: unit.blastRadius * radiusMult,
-        pierceShield: Boolean(extra.pierceShield),
-        customBulletUrl: unit.customBulletUrl || "",
-        color: customColor,
-        trailColor: customTrail || extra.trailColor || "rgba(250, 204, 21, 0.6)",
-        trail: [],
-        age: 0,
-        isMeteorSpawner: Boolean(extra.isMeteorSpawner)
-      };
-    };
-
-    if (weaponKey === "barrage" || skillType === "aoe") {
-      this.projectiles.push(
-        makeProj(0, 1, 0.72, 0.9, "#fb923c", {
-          trailColor: "rgba(251, 146, 60, 0.8)",
-          isMeteorSpawner: true
-        })
-      );
-    } else if (weaponKey === "mega") {
-      this.projectiles.push(
-        makeProj(0, 1.02, unit.chargeShotMultiplier * 1.2, 1.5, "#f43f5e", {
-          pierceShield: true,
-          trailColor: "rgba(244, 63, 94, 0.85)"
-        })
-      );
-    } else if (weaponKey === "cluster") {
-      this.projectiles.push(makeProj(-5, 0.96, 0.48, 0.84, "#c084fc", { trailColor: "rgba(192,132,252,0.7)" }));
-      this.projectiles.push(makeProj(0, 1.0, 0.54, 0.88, "#e879f9", { trailColor: "rgba(232,121,249,0.7)" }));
-      this.projectiles.push(makeProj(5, 1.04, 0.48, 0.84, "#c084fc", { trailColor: "rgba(192,132,252,0.7)" }));
-    } else if (weaponKey === "laser") {
-      this.projectiles.push(
-        makeProj(0, 1.05, unit.chargeShotMultiplier * 0.92, 1.08, "#38bdf8", {
-          pierceShield: true,
-          trailColor: "rgba(56, 189, 248, 0.85)"
-        })
-      );
-    } else {
-      const color =
-        skillType === "stun"
-          ? "#facc15"
-          : skillType === "slow"
-          ? "#a855f7"
-          : skillType === "lifesteal"
-          ? "#f43f5e"
-          : "#fde047";
-      this.projectiles.push(makeProj(0, 1, 1.0, 1.0, color));
-    }
-  }
-
-  detonateProjectile(p, ix, iy) {
-    const shooter = this.units.find((u) => u.id === p.shooterId);
-    const big = p.shotType === "ss" || p.blastRadius >= 56;
-    this.sfx.playExplosion(big);
-    if (this.gameSettings?.vfx?.screenShake !== false) {
-      this.shakeAmount = Math.max(this.shakeAmount, big ? 15 : 8);
-    }
-
-    // 1. เจาะหลุมระเบิดขอบนีออน
-    this.terrain.carveCrater(ix, iy, p.blastRadius, true);
-    if (this.mode === "multiplayer" && p.shooterId === this.mp.playerId) {
-      this.mp.syncCraters(this.terrain.craters);
-    }
-
-    // 2. เอฟเฟกต์แสงระเบิด
-    this.spawnExplosionVFX(ix, iy, p.blastRadius, p.color);
-
-    // 3. สกิลฝนดาวตกปูพรม (Barrage / AoE)
-    if (p.isMeteorSpawner) {
-      const meteorCount = Math.max(3, Math.min(6, Math.round(shooter?.skillValue || 4)));
-      for (let i = 0; i < meteorCount; i++) {
-        const offsetX = (i - (meteorCount - 1) / 2) * 58 + (Math.random() - 0.5) * 18;
-        this.projectiles.push({
-          shooterId: p.shooterId,
-          x: Math.max(40, Math.min(WORLD_WIDTH - 40, ix + offsetX)),
-          y: -30 - i * 48,
-          vx: (Math.random() - 0.5) * 32,
-          vy: 290 + Math.random() * 80,
-          wind: p.wind * 0.3,
-          shotType: "normal",
-          skillType: null,
-          damage: (shooter?.attackPower || 180) * 0.48,
-          blastRadius: (shooter?.blastRadius || 44) * 0.92,
-          pierceShield: false,
-          color: "#fb923c",
-          trailColor: "rgba(251, 146, 60, 0.85)",
-          trail: [],
-          age: 0,
-          isMeteorSpawner: false
-        });
-      }
-      this.addFloatingText(ix, iy - 42, "☄️ METEOR BARRAGE!", "#fb923c", 20);
-    }
-
-    // 3.5 ถ้ายิงโดนกล่องไอเทมช่วยเหลือ (Supply Drop) ผู้ยิงได้รับของทันที!
-    for (let c = this.supplyDrops.length - 1; c >= 0; c--) {
-      const crate = this.supplyDrops[c];
-      if (Math.hypot(ix - crate.x, iy - (crate.y - 12)) <= p.blastRadius + 28) {
-        this.supplyDrops.splice(c, 1);
-        if (shooter) {
-          this.currentShotHitAny = true;
-          this.collectSupplyCrate(shooter, crate);
-        }
-      }
-    }
-
-    // 4. ดาเมจและสถานะพิเศษ
-    const hitRadius = p.blastRadius + 34;
-    for (const target of this.units) {
-      if (!target.alive) continue;
-      const dist = Math.hypot(target.x - ix, target.y - 26 - iy);
-      if (dist <= hitRadius) {
-        if (!shooter || target.team !== shooter.team) {
-          this.currentShotHitAny = true;
-        }
-        const falloff = Math.max(0.34, 1 - dist / (hitRadius * 1.15));
-        let dmg = Math.round(p.damage * falloff);
-
-        if (target.statuses.shieldTurns > 0) {
-          if (p.pierceShield) {
-            dmg = Math.round(dmg * 0.88);
-            this.addFloatingText(target.x, target.y - 92, "⚡ เจาะเกราะ!", "#38bdf8", 16);
-          } else {
-            const reducePct = Math.min(75, target.statuses.shieldReducePct || 45);
-            const reflected = Math.round(dmg * 0.25);
-            dmg = Math.round(dmg * (1 - reducePct / 100));
-            if (shooter && shooter.id !== target.id && shooter.alive && reflected > 0) {
-              shooter.hp = Math.max(1, shooter.hp - reflected);
-              shooter.hitCount = (shooter.hitCount || 0) + 1;
-              shooter.hurtTimer = 1.8;
-              this.addFloatingText(shooter.x, shooter.y - 76, `🛡️ สะท้อน -${reflected}`, "#38bdf8", 16);
-            }
-          }
-        }
-
-        target.hp = Math.max(0, target.hp - dmg);
-        target.hitCount = (target.hitCount || 0) + 1;
-        target.hurtTimer = 2.5;
-        target.reaction = "hurt";
-        target.ssCharge = Math.min(100, target.ssCharge + 28);
-        this.addFloatingText(target.x, target.y - 64, `-${dmg}`, "#fef08a", big ? 25 : 20);
-
-        if (shooter && target.id !== shooter.id) {
-          shooter.ssCharge = Math.min(100, shooter.ssCharge + 34);
-
-          if (p.skillType === "stun") {
-            target.statuses.stunTurns = Math.max(1, shooter.skillDuration || 1);
-            this.addFloatingText(target.x, target.y - 96, "⚡ STUN!", "#facc15", 18);
-          } else if (p.skillType === "slow") {
-            target.statuses.slowTurns = Math.max(1, shooter.skillDuration || 2);
-            this.addFloatingText(target.x, target.y - 96, "🕸️ SLOW!", "#c084fc", 18);
-          } else if (p.skillType === "lifesteal" || shooter.statuses.lifestealActive) {
-            const heal = Math.round(dmg * ((shooter.skillValue || 55) / 100));
-            shooter.hp = Math.min(shooter.maxHp, shooter.hp + heal);
-            this.addFloatingText(shooter.x, shooter.y - 84, `🩸 +${heal} HP`, "#4ade80", 18);
-          }
-
-          if (this.mode === "single" && shooter.team === 0) {
-            const { profile, leveledUp } = grantExpToProfile(this.profile, Math.round(dmg * 0.08));
-            this.profile = profile;
-            if (leveledUp) {
-              this.addFloatingText(shooter.x, shooter.y - 110, `⬆️ LEVEL UP ${profile.level}!`, "#fde047", 20);
-            }
-          }
-        }
-
-        if (target.hp <= 0) {
-          target.alive = false;
-          this.spawnExplosionVFX(target.x, target.y - 22, 62, "#fb7185");
-          this.addFloatingText(target.x, target.y - 78, "💥 K.O.!", "#fb7185", 26);
-        }
-      }
-    }
-
-    if (shooter) shooter.statuses.lifestealActive = false;
-
-    // หากทีมใดทีมหนึ่งตายหมดแล้ว ให้ตัดจบด่านทันที ไม่ต้องรอกระสุนลูกอื่นตกค้างจนรู้สึกเหมือนค้าง!
-    const team0Alive = this.units.some((u) => u.team === 0 && u.alive);
-    const team1Alive = this.units.some((u) => u.team === 1 && u.alive);
-    if (!team0Alive || !team1Alive) {
-      this.projectiles = [];
-      this.checkVictoryCondition();
-    }
-  }
-
-  spawnExplosionVFX(x, y, radius, mainColor = "#fb923c") {
-    const vfx = this.gameSettings?.vfx || {};
-    const expColor = vfx.explosionColor || mainColor;
-    const count = Math.max(6, Math.round(22 * Number(vfx.intensity || 1.0)));
-
-    if (vfx.explosionUrl) {
-      this.particles.push({
-        type: "image",
-        imageUrl: vfx.explosionUrl,
-        x,
-        y,
-        maxRadius: radius * 1.35,
-        life: 0.42,
-        maxLife: 0.42
-      });
-    }
-
-    this.particles.push({
-      type: "ring",
-      x,
-      y,
-      radius: 8,
-      maxRadius: radius * 1.45,
-      size: 5,
-      color: expColor,
-      life: 0.34,
-      maxLife: 0.34
-    });
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const spd = 60 + Math.random() * 230;
-      this.particles.push({
-        type: "dot",
-        x,
-        y,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd - 60,
-        size: 2.5 + Math.random() * 5,
-        color: i % 3 === 0 ? "#ffffff" : i % 2 === 0 ? expColor : this.getActiveTheme().rimColor,
-        life: 0.4 + Math.random() * 0.4,
-        maxLife: 0.8
-      });
-    }
-  }
-
-  addFloatingText(x, y, text, color = "#fde047", size = 20) {
-    this.floatingTexts.push({
-      x,
-      y,
-      vy: -40,
-      text,
-      color,
-      size,
-      life: 1.3,
-      maxLife: 1.3
-    });
-  }
-
-  getBaseReaction(unit) {
-    if (unit.hurtTimer > 0) return "hurt";
-    if (unit.hp / unit.maxHp <= 0.3) return "low_hp";
-    return "idle";
-  }
-
-  // =========================================================================
-  // Victory / Defeat & Turn Advance
-  // =========================================================================
-  checkVictoryCondition() {
-    if (this.phase === "ended") return true;
-    const team0Alive = this.units.some((u) => u.team === 0 && u.alive);
-    const team1Alive = this.units.some((u) => u.team === 1 && u.alive);
-
-    if (!team0Alive || !team1Alive) {
-      const winnerTeam = team0Alive ? 0 : 1;
-      if (this.mode === "multiplayer") {
-        const myUnit = this.units.find((u) => u.id === this.mp.playerId);
-        this.finishBattle(Boolean(myUnit && myUnit.team === winnerTeam), winnerTeam);
-      } else {
-        this.finishBattle(winnerTeam === 0, winnerTeam);
-      }
-      return true;
-    }
-    return false;
-  }
-
-  finishBattle(playerWon, winnerTeam = 0) {
-    if (this.phase === "ended") return;
-    this.phase = "ended";
-    this.projectiles = [];
-    this.isCharging = false;
-    const modal = document.getElementById("battle-result-modal");
-    const title = document.getElementById("result-title");
-    const desc = document.getElementById("result-desc");
-    const nextBtn = document.getElementById("btn-result-next");
-
-    let bonusMsg = "";
-    if (this.mode === "single") {
-      if (playerWon) {
-        const expGain = Number(this.currentMonster?.expReward || 120);
-        const { profile, leveledUp } = grantExpToProfile(this.profile, expGain);
-        profile.wins = (profile.wins || 0) + 1;
-        profile.maxStageCleared = Math.max(profile.maxStageCleared || 0, this.currentStage);
-        profile.score = (profile.score || 0) + expGain * 5 + this.currentStage * 100;
-        savePlayerProfile(profile);
-        this.profile = profile;
-
-        const mobile = this.getSelectedMobile();
-        const canPromote =
-          mobile?.nextClassId &&
-          this.catalog.players[mobile.nextClassId] &&
-          profile.level >= (mobile.promoteLevel || 3);
-
-        bonusMsg = `เคลียร์ด่าน #${this.currentStage} สำเร็จ! ได้รับ +${expGain} EXP ${
-          leveledUp ? `⬆️ เลื่อนเป็น LV.${profile.level}!` : ""
-        } ${canPromote ? "✨ พร้อมอัปคลาสยานขั้นสูงแล้ว!" : ""}`;
-
-        submitLeaderboardEntry({
-          name: profile.name,
-          score: profile.score,
-          wins: profile.wins,
-          maxStage: profile.maxStageCleared,
-          level: profile.level,
-          className: mobile?.name,
-          headUrl: this.reactionHeads.urls.idle
-        }).catch(() => {});
-      } else {
-        const { profile } = grantExpToProfile(this.profile, 25);
-        this.profile = profile;
-        bonusMsg = "ได้รับ +25 EXP — ลองปรับมุมยิงหรือเปลี่ยนอาวุธเจาะเกราะแก้มืออีกครั้ง!";
-      }
-    } else if (this.mode === "hotseat") {
-      bonusMsg = winnerTeam === 0 ? "TEAM ALPHA เป็นฝ่ายชนะ!" : "TEAM BETA เป็นฝ่ายชนะ!";
-    } else if (this.mode === "multiplayer") {
-      // ซิงก์ผลจบแมตช์ขึ้น Firebase ทันทีและสั่งลบห้องอัตโนมัติไม่ให้ห้องค้างสะสม
-      if (this.mp.roomId && (this.mp.isHost || this.lastShooterId === this.mp.playerId)) {
-        this.mp.commitTurnResult({
-          units: this.units,
-          craters: this.terrain?.craters || [],
-          nextTurnIndex: this.turnIndex,
-          nextWind: this.wind,
-          hazardY: this.hazardY,
-          winnerTeam
-        }).catch(() => {});
-      }
-      if (playerWon) {
-        const { profile } = grantExpToProfile(this.profile, 180);
-        profile.wins = (profile.wins || 0) + 1;
-        profile.score = (profile.score || 0) + 500;
-        savePlayerProfile(profile);
-        this.profile = profile;
-        submitLeaderboardEntry({
-          name: profile.name,
-          score: profile.score,
-          wins: profile.wins,
-          maxStage: profile.maxStageCleared,
-          level: profile.level,
-          className: this.getSelectedMobile()?.name,
-          headUrl: this.reactionHeads.urls.idle
-        }).catch(() => {});
-        bonusMsg = "ชนะศึก Multiplayer! ได้รับ +180 EXP และ +500 คะแนนอันดับ!";
-      } else {
-        bonusMsg = "พ่ายแพ้ในการดวล Multiplayer ไว้แก้มือรอบหน้า!";
-      }
-    }
-
-    if (title) {
-      title.textContent =
-        this.mode === "hotseat"
-          ? `🏆 ${winnerTeam === 0 ? "TEAM ALPHA" : "TEAM BETA"} WINS!`
-          : playerWon
-          ? "🏆 VICTORY!"
-          : "💀 DEFEAT";
-    }
-    if (desc) desc.textContent = bonusMsg;
-    if (nextBtn) {
-      nextBtn.textContent =
-        this.mode === "single"
-          ? playerWon
-            ? `ลุยด่านถัดไป (#${this.currentStage + 1}) ▶`
-            : "แก้มือด่านนี้อีกครั้ง ▶"
-          : "เล่นอีกครั้ง";
-      nextBtn.classList.toggle("hidden", this.mode === "multiplayer");
-    }
-    modal?.classList.remove("hidden");
-  }
-
-  advanceTurn() {
-    const prev = this.getActiveUnit();
-    if (prev) {
-      if (prev.statuses.stunTurns > 0) prev.statuses.stunTurns--;
-      if (prev.statuses.slowTurns > 0) prev.statuses.slowTurns--;
-    }
-
-    const nextIndex = (this.turnIndex + 1) % this.turnOrder.length;
-    const nextWind = this.randomWind();
-    this.turnNumber++;
-
-    if (this.mode === "multiplayer") {
-      if (prev && prev.id === this.mp.playerId) {
-        const team0Alive = this.units.some((u) => u.team === 0 && u.alive);
-        const team1Alive = this.units.some((u) => u.team === 1 && u.alive);
-        const winnerTeam = !team0Alive ? 1 : !team1Alive ? 0 : null;
-        this.mp.commitTurnResult({
-          units: this.units,
-          craters: this.terrain.craters,
-          nextTurnIndex: nextIndex,
-          nextWind,
-          hazardY: this.hazardY,
-          winnerTeam
-        });
-      }
-      this.turnIndex = nextIndex;
-      this.wind = nextWind;
-      this.beginTurn();
-      return;
-    }
-
-    this.turnIndex = nextIndex;
-    this.wind = nextWind;
-    this.beginTurn();
-  }
-
-  // =========================================================================
-  // Main Loop & Tactical HUD Update
-  // =========================================================================
-  loop(now) {
-    const dt = Math.min(0.05, (now - this.lastFrameTs) / 1000);
-    this.lastFrameTs = now;
-    this.time += dt;
-
-    if (this.mode === "lobby") {
-      this.renderLobbyPreview();
-    } else {
-      this.updateBattle(dt);
-      this.renderBattle();
-    }
-
-    requestAnimationFrame((ts) => this.loop(ts));
-  }
-
-  updateBattle(dt) {
-    const effGravity = this.getEffectiveGravity();
-    const effWindScale = this.getEffectiveWindScale();
-
-    if (this.shakeAmount > 0) {
-      this.shakeAmount = Math.max(0, this.shakeAmount - dt * 36);
-    }
-
-    // ระบบน้ำ/ลาวา: พัก 25 วินาทีแรกที่ขอบล่างสุด แล้วค่อยๆ เอ่อขึ้นช้าๆ ใช้เวลาเต็ม 3 นาที (180s)
-    // และในโหมด Multiplayer จะซิงก์ค่า hazardY เดียวกันจาก Host 100% ทำให้ระดับน้ำทุกเครื่องเท่ากันเป๊ะ!
-    const HAZARD_START_Y = WORLD_HEIGHT - 6; // 554 (ขอบล่างสุด)
-    const HAZARD_MAX_Y = 324;
-    const HAZARD_GRACE_SEC = 25;
-    const HAZARD_DURATION_SEC = 180;
-    if (this.phase !== "ended") {
-      this.battleElapsed += dt;
-    }
-    const riseElapsed = Math.max(0, this.battleElapsed - HAZARD_GRACE_SEC);
-    const floodProgress = Math.min(1, riseElapsed / HAZARD_DURATION_SEC);
-    const computedHazardY = HAZARD_START_Y - floodProgress * (HAZARD_START_Y - HAZARD_MAX_Y);
-
-    if (this.mode === "multiplayer") {
-      if (this.mp.isHost) {
-        this.hazardY = computedHazardY;
-        if (this.time - this.lastHazardSyncTs > 0.7) {
-          this.lastHazardSyncTs = this.time;
-          this.mp.syncHazardLevel(this.hazardY);
-        }
-      } else {
-        this.hazardY += (this.remoteHazardY - this.hazardY) * Math.min(1, dt * 6);
-      }
-    } else {
-      this.hazardY = computedHazardY;
-    }
-    const hazard = this.getActiveHazard();
-    if (!this.hazardWarned60 && this.battleElapsed >= 60) {
-      this.hazardWarned60 = true;
-      this.showToast(`${hazard.icon} ผ่านไป 1 นาที: ${hazard.name}เริ่มเอ่อขึ้นมาที่ตีนเขาแล้ว!`);
-    } else if (!this.hazardWarned120 && this.battleElapsed >= 120) {
-      this.hazardWarned120 = true;
-      this.showToast(`${hazard.icon} เหลืออีก 1 นาทีก่อน${hazard.name}จะท่วมหุบเขา! รีบเผด็จศึก!`);
-    }
-
-    // 1. Gravity settling on destructible terrain + จมน้ำ/ลาวา K.O.
-    for (const u of this.units) {
-      if (!u.alive) continue;
-      if (u.hurtTimer > 0) u.hurtTimer = Math.max(0, u.hurtTimer - dt);
-      if (!this.isCharging || this.getActiveUnit()?.id !== u.id) {
-        u.reaction = this.getBaseReaction(u);
-      }
-
-      if (!this.terrain.isSolid(u.x, u.y + 1)) {
-        u.vy += effGravity * dt;
-        const nextY = u.y + u.vy * dt;
-        let landed = false;
-        const steps = Math.max(1, Math.ceil(Math.abs(nextY - u.y) / 2));
-        for (let s = 1; s <= steps; s++) {
-          const testY = u.y + ((nextY - u.y) * s) / steps;
-          if (this.terrain.isSolid(u.x, testY)) {
-            u.y = testY;
-            u.vy = 0;
-            u.slopeAngle = this.terrain.getSlopeAngle(u.x, u.y);
-            landed = true;
-            break;
-          }
-        }
-        if (!landed) u.y = nextY;
-      } else {
-        u.vy = 0;
-        u.slopeAngle = this.terrain.getSlopeAngle(u.x, u.y);
-      }
-
-      // ตรวจว่าตัวละครจมลงไปใต้ระดับน้ำท่วม / ลาวา หรือตกเหวหรือไม่!
-      if (u.y >= this.hazardY + 15 || u.y > WORLD_HEIGHT + 30) {
-        u.hp = 0;
-        u.hitCount = (u.hitCount || 0) + 2;
-        u.hurtTimer = 3.0;
-        u.alive = false;
-        this.sfx.playExplosion(true);
-        this.spawnExplosionVFX(u.x, Math.min(WORLD_HEIGHT - 12, this.hazardY), 52, hazard.crestColor);
-        this.addFloatingText(
-          u.x,
-          Math.min(WORLD_HEIGHT - 28, this.hazardY - 22),
-          hazard.koText,
-          hazard.crestColor,
-          23
-        );
-        this.projectiles = [];
-        this.checkVictoryCondition();
-      }
-    }
-
-    // 1.5 อัปเดตกล่องของดรอปร่มชูชีพ (Supply Drops) และการเดินชนเพื่อเก็บของ
-    for (let c = this.supplyDrops.length - 1; c >= 0; c--) {
-      const crate = this.supplyDrops[c];
-      if (!this.terrain.isSolid(crate.x, crate.y + 1)) {
-        crate.landed = false;
-        crate.y += (crate.vy || 68) * dt;
-        if (this.terrain.isSolid(crate.x, crate.y)) {
-          while (this.terrain.isSolid(crate.x, crate.y - 1) && crate.y > 0) {
-            crate.y -= 1;
-          }
-          crate.landed = true;
-        }
-      } else {
-        crate.landed = true;
-      }
-
-      // จมน้ำ/ลาวาหายไป
-      if (crate.y >= this.hazardY + 12 || crate.y > WORLD_HEIGHT + 20) {
-        this.supplyDrops.splice(c, 1);
-        continue;
-      }
-
-      // ตัวละครเดินเข้าไปเก็บกล่อง
-      for (const u of this.units) {
-        if (!u.alive) continue;
-        if (Math.hypot(u.x - crate.x, (u.y - 18) - (crate.y - 12)) < 40) {
-          this.supplyDrops.splice(c, 1);
-          this.collectSupplyCrate(u, crate);
-          break;
-        }
-      }
-    }
-
-    // 2. Player Controls (Virtual Joystick + Keyboard + Charge)
-    const active = this.getActiveUnit();
-    if (this.phase === "aim" && active && active.alive) {
-      this.turnTimer -= dt;
-      if (this.turnTimer <= 0 && active.isLocalControl) {
-        this.addFloatingText(active.x, active.y - 84, "⏰ หมดเวลา!", "#fb7185", 18);
-        this.advanceTurn();
-      }
-
-      if (active.isLocalControl) {
-        const stunned = active.statuses.stunTurns > 0;
-        let changed = false;
-
-        if (!stunned) {
-          // รวมค่าจาก Virtual Joystick + Keyboard
-          const moveAxis =
-            Math.abs(this.joyVector.x) > 0.22
-              ? this.joyVector.x
-              : (this.holdInput.right ? 1 : 0) - (this.holdInput.left ? 1 : 0);
-
-          const aimAxis =
-            Math.abs(this.joyVector.y) > 0.22
-              ? -this.joyVector.y
-              : (this.holdInput.angleUp ? 1 : 0) - (this.holdInput.angleDown ? 1 : 0);
-
-          if (Math.abs(moveAxis) > 0.05 && active.moveFuel > 0) {
-            active.facing = moveAxis >= 0 ? 1 : -1;
-            const res = this.terrain.tryMoveHorizontal(active.x, active.y, moveAxis * 96 * dt);
-            if (res.moved) {
-              active.x = res.x;
-              active.y = res.y;
-              active.moveFuel = Math.max(0, active.moveFuel - Math.abs(moveAxis) * 70 * dt);
-              changed = true;
-            }
-          }
-
-          if (Math.abs(aimAxis) > 0.05) {
-            active.angle = Math.max(5, Math.min(86, active.angle + aimAxis * 54 * dt));
-            changed = true;
-          }
-        }
-
-        if (this.isCharging) {
-          active.reaction = "charging";
-          const speed = active.statuses.slowTurns > 0 ? 1.65 : 0.92;
-          this.chargeRatio += this.chargeDir * speed * dt;
-          if (this.chargeRatio >= 1) {
-            this.chargeRatio = 1;
-            this.chargeDir = -1;
-          } else if (this.chargeRatio <= 0.06) {
-            this.chargeRatio = 0.06;
-            this.chargeDir = 1;
-          }
-        }
-
-        if (this.mode === "multiplayer" && (changed || this.isCharging) && this.time - this.lastSyncTs > 0.14) {
-          this.lastSyncTs = this.time;
-          this.mp.syncMyUnitState({
-            x: Math.round(active.x),
-            y: Math.round(active.y),
-            facing: active.facing,
-            angle: Math.round(active.angle),
-            reaction: active.reaction
-          });
-        }
-      }
-    }
-
-    // 3. Update Projectiles with Weather Gravity & Wind
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      const p = this.projectiles[i];
-      p.age += dt;
-      p.vx += p.wind * effWindScale * dt;
-      p.vy += effGravity * dt;
-
-      const subSteps = 4;
-      let hit = false;
-      for (let s = 0; s < subSteps; s++) {
-        p.x += (p.vx * dt) / subSteps;
-        p.y += (p.vy * dt) / subSteps;
-
-        if (p.age > 0.08) {
-          for (const u of this.units) {
-            if (!u.alive) continue;
-            if (u.id === p.shooterId && p.age < 0.25) continue;
-            if (Math.hypot(p.x - u.x, p.y - (u.y - 24)) < 25) {
-              hit = true;
-              break;
-            }
-          }
-        }
-
-        // ตรวจการชนกล่องไอเทมกลางอากาศ/บนพื้น
-        if (!hit && p.age > 0.06) {
-          for (const crate of this.supplyDrops) {
-            if (Math.hypot(p.x - crate.x, p.y - (crate.y - 13)) < 22) {
-              hit = true;
-              break;
-            }
-          }
-        }
-
-        if (!hit && p.y >= 0 && this.terrain.isSolid(p.x, p.y)) {
-          hit = true;
-        }
-        if (hit) break;
-      }
-
-      p.trail.push({ x: p.x, y: p.y });
-      if (p.trail.length > 18) p.trail.shift();
-
-      if (hit) {
-        this.detonateProjectile(p, p.x, p.y);
-        this.projectiles.splice(i, 1);
-      } else if (p.y > WORLD_HEIGHT + 80 || p.x < -120 || p.x > WORLD_WIDTH + 120) {
-        this.projectiles.splice(i, 1);
-      }
-    }
-
-    if (this.phase === "firing" && this.projectiles.length === 0) {
-      // ถ้ายิงพลาดไม่โดนศัตรูและไม่ได้เก็บกล่อง -> ส่งเสียงตดสุดฮา ปู๊ดดดด~💨!
-      if (!this.currentShotHitAny && !this.checkVictoryCondition()) {
-        this.sfx.playFart();
-        const shooter = this.units.find((u) => u.id === this.lastShooterId);
-        if (shooter && shooter.alive) {
-          this.addFloatingText(shooter.x, shooter.y - 88, "💨 ปู๊ดดด~ ยิงว่าว!", "#a3e635", 20);
-        }
-      }
-      if (this.phase !== "ended") {
-        this.phase = "resolving";
-        this.pendingResolveTimer = 0.22; // สลับเทิร์น/จบด่านไวทันใจ ไม่หน่วงค้าง!
-      }
-    } else if (this.phase === "resolving") {
-      this.pendingResolveTimer -= dt;
-      if (this.pendingResolveTimer <= 0) {
-        if (!this.checkVictoryCondition()) {
-          this.advanceTurn();
-        }
-      }
-    }
-
-    // 4. Particles & Floating Texts
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const pt = this.particles[i];
-      pt.life -= dt;
-      if (pt.life <= 0) {
-        this.particles.splice(i, 1);
-        continue;
-      }
-      if (pt.type === "ring") {
-        pt.radius += (pt.maxRadius - pt.radius) * dt * 10;
-      } else {
-        pt.vy += 320 * dt;
-        pt.x += pt.vx * dt;
-        pt.y += pt.vy * dt;
-      }
-    }
-
-    for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
-      const ft = this.floatingTexts[i];
-      ft.life -= dt;
-      ft.y += ft.vy * dt;
-      if (ft.life <= 0) this.floatingTexts.splice(i, 1);
-    }
-
-    this.updateBattleHUD();
-  }
-
-  renderBattle() {
-    const active = this.getActiveUnit();
-    let trajectoryPoints = [];
-
-    if (this.phase === "aim" && active && active.alive && active.isLocalControl) {
-      const previewPower = this.isCharging ? this.chargeRatio : this.lastPowerRatio;
-      trajectoryPoints = simulateTrajectory({
-        startX: active.x + active.facing * 24,
-        startY: active.y - 26,
-        angleDeg: active.angle,
-        facing: active.facing,
-        powerRatio: previewPower,
-        wind: this.wind,
-        gravity: this.getEffectiveGravity(),
-        windScale: this.getEffectiveWindScale(),
-        steps: this.isCharging ? 15 : 10
-      });
-    }
-
-    this.renderer.render({
-      terrain: this.terrain,
-      weather: this.getActiveWeather(),
-      hazard: this.getActiveHazard(),
-      hazardY: this.hazardY,
-      supplyDrops: this.supplyDrops,
-      units: this.units,
-      activeUnitId: active?.id,
-      projectiles: this.projectiles,
-      particles: this.particles,
-      floatingTexts: this.floatingTexts,
-      trajectoryPoints,
-      wind: this.wind,
-      time: this.time,
-      shakeAmount: this.shakeAmount
-    });
-  }
-
-  updateBattleHUD() {
-    const active = this.getActiveUnit();
-
-    // 1. TEAM ALPHA & TEAM BETA Top Cards (วาด Live Portrait พร้อมหัวโน หัวปูด ตาเข ตาบวม!)
-    const updateTeamCard = (teamNum, prefix) => {
-      const members = this.units.filter((u) => u.team === teamNum);
-      if (members.length === 0) return;
-      const curHp = members.reduce((s, u) => s + Math.max(0, Math.ceil(u.hp)), 0);
-      const maxHp = members.reduce((s, u) => s + u.maxHp, 0);
-      const lead = members.find((u) => u.id === active?.id) || members[0];
-      const avatarUrl =
-        lead.reactionHeads?.[lead.reaction] ||
-        lead.reactionHeads?.idle ||
-        lead.headUrl ||
-        createDefaultHeadDataUrl();
-
-      const portraitCanvas = document.getElementById(`hud-${prefix}-portrait`);
-      if (portraitCanvas) {
-        renderPortraitDisplay(portraitCanvas, {
-          headUrl: avatarUrl,
-          hp: lead.hp,
-          maxHp: lead.maxHp,
-          hitCount: lead.hitCount || 0,
-          hurtTimer: lead.hurtTimer || 0,
-          reaction: lead.reaction,
-          time: this.time
-        });
-      }
-      const hpTxt = document.getElementById(`hud-${prefix}-hp-text`);
-      if (hpTxt) hpTxt.textContent = `${curHp} / ${maxHp}`;
-
-      const hpFill = document.getElementById(`hud-${prefix}-hp-fill`);
-      if (hpFill) hpFill.style.width = `${maxHp > 0 ? (curHp / maxHp) * 100 : 0}%`;
-
-      const rosterEl = document.getElementById(`hud-${prefix}-roster`);
-      if (rosterEl) {
-        rosterEl.textContent = members
-          .map((m) => `• ${m.name} (${Math.max(0, Math.ceil(m.hp))})`)
-          .join("  ");
-      }
-    };
-
-    updateTeamCard(0, "alpha");
-    updateTeamCard(1, "beta");
-
-    // 2. Top-Center Turn + Wind + Timer + Random Environment & Rising Hazard Info
-    const turnTitle = document.getElementById("hud-turn-title");
-    if (turnTitle && active) {
-      const teamName = active.team === 0 ? "ALPHA" : "BETA";
-      turnTitle.textContent = `เทิร์น #${this.turnNumber}: ${active.name} (${teamName})`;
-    }
-
-    const windArrow = document.getElementById("hud-wind-arrow");
-    const windText = document.getElementById("hud-wind-text");
-    if (windArrow) {
-      windArrow.textContent = this.wind === 0 ? "•" : this.wind > 0 ? "➜" : "⬅";
-      windArrow.style.color = Math.abs(this.wind) >= 7 ? "#fb7185" : "#38bdf8";
-    }
-    if (windText) windText.textContent = `${Math.abs(this.wind)}`;
-
-    const timerText = document.getElementById("hud-timer-text");
-    if (timerText) timerText.textContent = `${Math.max(0, Math.ceil(this.turnTimer))}`;
-
-    const envPill = document.getElementById("hud-env-pill");
-    if (envPill) {
-      const th = this.getActiveTheme();
-      const wt = this.getActiveWeather();
-      const hz = this.getActiveHazard();
-      const startY = WORLD_HEIGHT - 6;
-      const maxY = 324;
-      const floodPct = Math.max(
-        0,
-        Math.min(100, Math.round(((startY - this.hazardY) / (startY - maxY)) * 100))
-      );
-      envPill.textContent = `${th.icon} ${th.name} • ${wt.name} • ${hz.icon} ${hz.name} ${floodPct}%`;
-    }
-
-    // 3. Bottom-Left Fuel + Angle + Cleanse
-    if (active) {
-      const angleEl = document.getElementById("hud-angle-val");
-      if (angleEl) angleEl.textContent = `${Math.round(active.angle)}°`;
-
-      const fuelFill = document.getElementById("hud-fuel-fill");
-      if (fuelFill) {
-        fuelFill.style.width = `${Math.max(0, Math.min(100, (active.moveFuel / active.maxFuel) * 100))}%`;
-      }
-
-      const cleanseBtn = document.getElementById("btn-use-cleanse");
-      if (cleanseBtn) {
-        const hasDebuff = active.statuses.stunTurns > 0 || active.statuses.slowTurns > 0;
-        cleanseBtn.classList.toggle("hidden", !hasDebuff || !active.isLocalControl);
-      }
-
-      // 4. Bottom-Right 6-Slot Arsenal Badges & States
-      const skillMeta = SKILLS_META[active.skillType] || SKILLS_META.slow;
-      const wicon4 = document.getElementById("wicon-4");
-      const wname4 = document.getElementById("wname-4");
-      if (wicon4) wicon4.textContent = skillMeta.icon;
-      if (wname4) wname4.textContent = skillMeta.shortName;
-
-      const setSlot = (slotNum, ammoTxt, usable) => {
-        const btn = document.getElementById(`wslot-${slotNum}`);
-        const badge = document.getElementById(`wammo-${slotNum}`);
-        if (badge) badge.textContent = ammoTxt;
-        if (btn) {
-          btn.disabled = !usable || !active.isLocalControl || this.phase !== "aim";
-          btn.classList.toggle("active", this.selectedWeaponSlot === slotNum);
-        }
-      };
-
-      setSlot(1, "∞", true);
-      setSlot(2, `${active.ammo.cluster}`, active.ammo.cluster > 0);
-      setSlot(3, `${active.ammo.laser}`, active.ammo.laser > 0);
-      setSlot(
-        4,
-        active.skillCooldownLeft > 0 ? `CD${active.skillCooldownLeft}` : "พร้อม",
-        active.skillCooldownLeft <= 0
-      );
-      setSlot(
-        5,
-        active.ssCharge >= 100 ? "SS!" : `${Math.floor(active.ssCharge)}%`,
-        active.ssCharge >= 100
-      );
-      setSlot(6, `${active.ammo.barrage}`, active.ammo.barrage > 0);
-    }
-
-    // 5. Dynamic FIRE Button (แสดง % ความแรง + เปลี่ยนสีตามลำดับ ฟ้า -> เขียว -> เหลือง -> ส้ม -> แดง)
-    const fireBtn = document.getElementById("btn-fire-charge");
-    const fireMain = document.getElementById("fire-btn-main");
-    const fireSub = document.getElementById("fire-btn-sub");
-    if (fireBtn && fireMain && fireSub) {
-      if (this.isCharging) {
-        const pct = Math.max(1, Math.round(this.chargeRatio * 100));
-        const tier =
-          pct <= 25 ? "t1" : pct <= 50 ? "t2" : pct <= 75 ? "t3" : pct <= 90 ? "t4" : "t5";
-        const tierLabel =
-          pct <= 25
-            ? "เบา"
-            : pct <= 50
-            ? "ปานกลาง"
-            : pct <= 75
-            ? "แรง"
-            : pct <= 90
-            ? "แรงสูง"
-            : "เต็มพิกัด!";
-        fireBtn.dataset.powerTier = tier;
-        fireBtn.style.setProperty("--charge-deg", `${(pct * 3.6).toFixed(1)}deg`);
-        fireMain.textContent = `${pct}%`;
-        fireSub.textContent = tierLabel;
-      } else {
-        fireBtn.dataset.powerTier = "idle";
-        fireBtn.style.setProperty("--charge-deg", "0deg");
-        fireMain.textContent = "FIRE";
-        fireSub.textContent = this.hasFiredOnce
-          ? `ล่าสุด ${Math.round(this.lastPowerRatio * 100)}%`
-          : "กดค้างชาร์จ";
-      }
-    }
-
-    // ซิงก์สีพื้นหลังขอบจอให้กลืนเป็นเนื้อเดียวกับท้องฟ้าของฉากปัจจุบัน
-    const battleScreen = document.getElementById("battle-screen");
-    if (battleScreen && this.terrain?.theme?.skyTop) {
-      battleScreen.style.background = `linear-gradient(180deg, ${this.terrain.theme.skyTop} 0%, ${this.terrain.theme.deepColor} 100%)`;
-    }
-  }
-
-  // =========================================================================
-  // Controls: Virtual Analog Radar Joystick + 6-Slot Arsenal + Canvas Aim + Keyboard
-  // =========================================================================
-  bindBattleControls() {
-    // 1. Virtual Analog Radar Joystick (รองรับขนาดย่ออัตโนมัติบนจอมือถือแนวนอน)
-    const joyPad = document.getElementById("virtual-joystick");
-    const joyKnob = document.getElementById("joystick-knob");
-
-    const updateJoystick = (clientX, clientY) => {
-      if (!joyPad || !joyKnob) return;
-      const rect = joyPad.getBoundingClientRect();
-      const maxRadius = Math.max(18, rect.width * 0.32);
+  initVirtualJoystick() {
+    const pad = document.getElementById("virtual-joystick");
+    const knob = document.getElementById("joystick-knob");
+    if (!pad || !knob) return;
+
+    const maxRadius = 38;
+    const deadzone = 0.14;
+
+    const updateKnob = (clientX, clientY) => {
+      const rect = pad.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
       let dx = clientX - cx;
@@ -2560,146 +298,1606 @@ class ChibiGunboundApp {
         dx = (dx / dist) * maxRadius;
         dy = (dy / dist) * maxRadius;
       }
-      joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
-      this.joyVector.x = dx / maxRadius;
-      this.joyVector.y = dy / maxRadius;
-    };
+      knob.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
 
-    const resetJoystick = () => {
-      this.joyVector = { x: 0, y: 0, active: false, pointerId: null };
-      if (joyKnob) joyKnob.style.transform = "translate(0px, 0px)";
-    };
+      const nx = dx / maxRadius;
+      const ny = dy / maxRadius;
+      this.joyInput.x = Math.abs(nx) < deadzone ? 0 : nx;
+      this.joyInput.y = Math.abs(ny) < deadzone ? 0 : ny;
 
-    if (joyPad) {
-      joyPad.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        joyPad.setPointerCapture(e.pointerId);
-        this.joyVector.active = true;
-        this.joyVector.pointerId = e.pointerId;
-        updateJoystick(e.clientX, e.clientY);
-      });
-      joyPad.addEventListener("pointermove", (e) => {
-        if (!this.joyVector.active || this.joyVector.pointerId !== e.pointerId) return;
-        e.preventDefault();
-        updateJoystick(e.clientX, e.clientY);
-      });
-      joyPad.addEventListener("pointerup", resetJoystick);
-      joyPad.addEventListener("pointercancel", resetJoystick);
-    }
-
-    // 2. 6-Slot Weapon Buttons
-    document.querySelectorAll("[data-weapon-slot]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const slot = Number(btn.dataset.weaponSlot);
-        this.selectWeaponSlot(slot);
-      });
-    });
-
-    // 3. Cleanse Debuff Button
-    document.getElementById("btn-use-cleanse")?.addEventListener("click", () => {
-      this.handleCleanseAction();
-    });
-
-    // 4. Round Orange FIRE / CHARGE Button
-    const fireBtn = document.getElementById("btn-fire-charge");
-    const beginCharge = (e) => {
-      if (e) e.preventDefault();
-      const active = this.getActiveUnit();
-      if (!active || !active.isLocalControl || this.phase !== "aim") return;
-      this.isCharging = true;
-      this.chargeRatio = 0.08;
-      this.chargeDir = 1;
-      active.reaction = "charging";
-      fireBtn?.classList.add("charging");
-    };
-    const releaseCharge = (e) => {
-      if (e) e.preventDefault();
-      if (!this.isCharging) return;
-      this.isCharging = false;
-      fireBtn?.classList.remove("charging");
-      const active = this.getActiveUnit();
-      if (!active || !active.isLocalControl || this.phase !== "aim") return;
-      active.reaction = this.getBaseReaction(active);
-      this.fireSelectedSlot(active, this.chargeRatio);
-    };
-
-    if (fireBtn) {
-      fireBtn.addEventListener("pointerdown", beginCharge);
-      fireBtn.addEventListener("pointerup", releaseCharge);
-      fireBtn.addEventListener("pointercancel", releaseCharge);
-    }
-
-    // 5. Direct Canvas Drag Aiming (พิกัดตรงกับ Native Aspect Camera เต็มจอ 100%)
-    const updateAimFromClientPoint = (clientX, clientY) => {
-      const active = this.getActiveUnit();
-      if (!active || !active.isLocalControl || this.phase !== "aim" || active.statuses.stunTurns > 0) return;
-      const rect = this.canvas.getBoundingClientRect();
-      if (rect.width <= 0) return;
-      const scale = rect.width / WORLD_WIDTH;
-      const wx = (clientX - rect.left) / scale;
-      const wy = (clientY - rect.top) / scale + (this.renderer.cameraTopY || 0);
-
-      const dx = wx - active.x;
-      const dy = active.y - 24 - wy;
-      if (Math.hypot(dx, dy) < 14) return;
-      active.facing = dx >= 0 ? 1 : -1;
-      const deg = (Math.atan2(Math.max(5, dy), Math.abs(dx)) * 180) / Math.PI;
-      active.angle = Math.max(5, Math.min(86, deg));
-    };
-
-    this.canvas.addEventListener("pointerdown", (e) => {
-      if (this.mode === "lobby" || this.phase !== "aim") return;
-      e.preventDefault();
-      this.dragAim = { active: true, pointerId: e.pointerId };
-      updateAimFromClientPoint(e.clientX, e.clientY);
-    });
-    this.canvas.addEventListener("pointermove", (e) => {
-      if (!this.dragAim.active || this.dragAim.pointerId !== e.pointerId) return;
-      e.preventDefault();
-      updateAimFromClientPoint(e.clientX, e.clientY);
-    });
-    const stopDrag = () => {
-      this.dragAim.active = false;
-    };
-    this.canvas.addEventListener("pointerup", stopDrag);
-    this.canvas.addEventListener("pointercancel", stopDrag);
-
-    // 6. Keyboard Controls (A/D Walk, W/S Angle, Space Charge, 1-6 Weapons)
-    window.addEventListener("keydown", (e) => {
-      if (this.mode === "lobby" || e.target.tagName === "INPUT") return;
-      if (e.code === "ArrowLeft" || e.code === "KeyA") this.holdInput.left = true;
-      if (e.code === "ArrowRight" || e.code === "KeyD") this.holdInput.right = true;
-      if (e.code === "ArrowUp" || e.code === "KeyW") this.holdInput.angleUp = true;
-      if (e.code === "ArrowDown" || e.code === "KeyS") this.holdInput.angleDown = true;
-
-      if (e.code >= "Digit1" && e.code <= "Digit6") {
-        const slot = Number(e.code.replace("Digit", ""));
-        this.selectWeaponSlot(slot);
+      // ดันจอยสติ๊กขึ้น (หรือเฉียงบน) เพื่อกระโดดข้ามไปข้างหน้า
+      if (ny < -0.52 && this.battleActive) {
+        this.triggerPlayerJump();
       }
-      if (e.code === "Space" && !e.repeat) {
-        beginCharge(e);
-      }
+    };
+
+    const resetKnob = () => {
+      this.joyInput.active = false;
+      this.joyInput.pointerId = null;
+      this.joyInput.x = 0;
+      this.joyInput.y = 0;
+      knob.style.transform = "translate3d(0px, 0px, 0)";
+    };
+
+    pad.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      this.joyInput.active = true;
+      this.joyInput.pointerId = e.pointerId;
+      pad.setPointerCapture?.(e.pointerId);
+      updateKnob(e.clientX, e.clientY);
     });
 
-    window.addEventListener("keyup", (e) => {
-      if (e.code === "ArrowLeft" || e.code === "KeyA") this.holdInput.left = false;
-      if (e.code === "ArrowRight" || e.code === "KeyD") this.holdInput.right = false;
-      if (e.code === "ArrowUp" || e.code === "KeyW") this.holdInput.angleUp = false;
-      if (e.code === "ArrowDown" || e.code === "KeyS") this.holdInput.angleDown = false;
-      if (e.code === "Space") releaseCharge(e);
+    pad.addEventListener("pointermove", (e) => {
+      if (!this.joyInput.active || e.pointerId !== this.joyInput.pointerId) return;
+      e.preventDefault();
+      updateKnob(e.clientX, e.clientY);
+    });
+
+    pad.addEventListener("pointerup", (e) => {
+      if (e.pointerId === this.joyInput.pointerId) resetKnob();
+    });
+    pad.addEventListener("pointercancel", (e) => {
+      if (e.pointerId === this.joyInput.pointerId) resetKnob();
     });
   }
 
-  showToast(message) {
+  getActiveClassForArchetype(archetypeId) {
+    const all = Object.values(this.catalog?.players || {}).filter((p) => p.archetype === archetypeId);
+    all.sort((a, b) => (a.classTier || 1) - (b.classTier || 1));
+    if (!all.length) return Object.values(this.catalog?.players || {})[0];
+
+    const saved = this.catalog.players[this.profile.selectedClassId];
+    if (saved && saved.archetype === archetypeId && this.profile.level >= (saved.unlockLevel || 1)) {
+      return saved;
+    }
+    // เลือกคลาสสูงสุดที่เลเวลถึงโดยอัตโนมัติ หรือคลาส 1
+    let best = all[0];
+    for (const cls of all) {
+      if (this.profile.level >= (cls.unlockLevel || 1)) {
+        best = cls;
+      }
+    }
+    return best;
+  }
+
+  renderLobby() {
+    if (!this.catalog) return;
+    const cls = this.getActiveClassForArchetype(this.selectedArchetype);
+    if (cls) {
+      this.profile.selectedClassId = cls.id;
+      savePlayerProfile(this.profile);
+    }
+
+    // Level & EXP
+    const need = expNeededForLevel(this.profile.level);
+    const pct = Math.min(100, Math.round((this.profile.exp / need) * 100));
+    document.getElementById("pilot-level-text").textContent = `LV.${this.profile.level}`;
+    document.getElementById("pilot-exp-fill").style.width = `${pct}%`;
+    document.getElementById("pilot-exp-text").textContent = `EXP ${this.profile.exp} / ${need}`;
+
+    // Class Info
+    document.getElementById("pilot-class-name").textContent = `${cls?.name || ""} (คลาส ${cls?.classTier || 1}/3)`;
+    const statsEl = document.getElementById("pilot-mobile-stats");
+    if (statsEl && cls) {
+      statsEl.innerHTML = `
+        <span class="stat-chip">❤️ HP ${cls.hp}</span>
+        <span class="stat-chip">👊 ATK ${cls.atk}</span>
+        <span class="stat-chip">👟 SPD ${cls.speed}</span>
+        <span class="stat-chip">⚡ ${cls.skillName || "สกิล"}</span>
+      `;
+    }
+
+    // Promote button
+    const promoteBtn = document.getElementById("btn-promote-class");
+    if (promoteBtn && cls?.nextClassId && this.profile.level >= (cls.promoteLevel || 99)) {
+      promoteBtn.classList.remove("hidden");
+    } else {
+      promoteBtn?.classList.add("hidden");
+    }
+
+    // 4 Starter Archetype Cards
+    const listEl = document.getElementById("mobile-selector-list");
+    if (listEl) {
+      listEl.innerHTML = ARCHETYPES.map((arch) => {
+        const activeCls = this.getActiveClassForArchetype(arch.id);
+        const isSel = this.selectedArchetype === arch.id;
+        return `
+          <button type="button" class="starter-card ${isSel ? "active" : ""}" data-arch="${arch.id}">
+            <span class="s-ico">${arch.icon}</span>
+            <span class="s-meta">
+              <strong>${arch.label}</strong>
+              <small>คลาส ${activeCls?.classTier || 1}/3 • ${activeCls?.name || ""}</small>
+            </span>
+          </button>
+        `;
+      }).join("");
+
+      listEl.querySelectorAll("[data-arch]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          this.selectedArchetype = btn.dataset.arch;
+          const nextCls = this.getActiveClassForArchetype(this.selectedArchetype);
+          if (nextCls) this.profile.selectedClassId = nextCls.id;
+          savePlayerProfile(this.profile);
+          this.renderLobby();
+        });
+      });
+    }
+
+    // Stage Banner
+    const bgs = Object.values(this.catalog.backgrounds || {}).sort((a, b) => (a.stage || 1) - (b.stage || 1));
+    const curStage = this.profile.stage || 1;
+    const bg = bgs[(curStage - 1) % Math.max(1, bgs.length)];
+    document.getElementById("campaign-progress-badge").textContent = `STAGE #${curStage} • ${bg?.waveCount || 3} เวฟ`;
+    document.getElementById("campaign-boss-title").textContent = bg?.name || "หน้าประตูโรงเรียนเดียว";
+
+    this.updateNameAuthUI();
+    this.renderLobbyPreview();
+  }
+
+  updateNameAuthUI() {
+    const cls = this.catalog?.players?.[this.profile.selectedClassId];
+    const allowed = isPlayerNameAllowed(cls, this.profile.name);
+    const statusEl = document.getElementById("name-auth-status");
+    const startBtn = document.getElementById("btn-start-campaign");
+    const createBtn = document.getElementById("btn-create-room");
+
+    if (statusEl) {
+      if (!this.profile.name) {
+        statusEl.className = "name-auth-status denied";
+        statusEl.textContent = "⚠️ กรุณาใส่ชื่อผู้เล่นเพื่อตรวจสอบสิทธิ์";
+      } else if (allowed) {
+        statusEl.className = "name-auth-status ok";
+        statusEl.textContent = `✅ ชื่อ "${this.profile.name}" ได้รับอนุญาตใช้งานตัวละครนี้`;
+      } else {
+        statusEl.className = "name-auth-status denied";
+        statusEl.textContent = `⛔ ชื่อ "${this.profile.name}" ไม่อยู่ในรายชื่อที่อนุญาตของตัวละครนี้`;
+      }
+    }
+    if (startBtn) startBtn.disabled = !allowed;
+    if (createBtn) createBtn.disabled = !allowed;
+    return allowed;
+  }
+
+  renderLobbyPreview() {
+    const canvas = document.getElementById("lobby-preview-canvas");
+    if (!canvas || !this.catalog) return;
+    const ctx = canvas.getContext("2d");
+    const cls = this.catalog.players[this.profile.selectedClassId];
+    const headUrl = loadSinglePlayerHeadUrl();
+
+    const nowSec = performance.now() / 1000;
+    const cycle = ["walk", "attack", "hurt"];
+    const st = cycle[Math.floor(nowSec / 1.8) % cycle.length];
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawLayeredChibi(ctx, {
+      x: canvas.width / 2,
+      y: canvas.height - 24,
+      facing: 1,
+      bodyUrl: cls?.bodyUrl || "",
+      sprites: cls?.sprites || null,
+      actionState: st,
+      isMoving: st === "walk",
+      attackAnimTimer: st === "attack" ? 0.2 : 0,
+      hurtTimer: st === "hurt" ? 0.2 : 0,
+      headUrl,
+      headTransform: cls?.headTransform,
+      scale: (cls?.scale || 1) * 1.25,
+      time: nowSec
+    });
+  }
+
+  tryManualPromote() {
+    const cls = this.catalog?.players?.[this.profile.selectedClassId];
+    if (!cls?.nextClassId || this.profile.level < (cls.promoteLevel || 99)) return;
+    const nextCls = this.catalog.players[cls.nextClassId];
+    if (!nextCls) return;
+    this.profile.selectedClassId = nextCls.id;
+    savePlayerProfile(this.profile);
+    this.playTone(680, 0.14);
+    this.showToast(`✨ อัปคลาสเป็น ${nextCls.name} สำเร็จ!`);
+    this.renderLobby();
+  }
+
+  // =====================================================================
+  // MULTIPLAYER (MAX 4 PLAYERS) & LEADERBOARD
+  // =====================================================================
+  async refreshLeaderboard() {
+    const listEl = document.getElementById("leaderboard-list");
+    if (!listEl) return;
+    const rows = await fetchLeaderboard(10);
+    if (!rows.length) {
+      listEl.innerHTML = `<div class="muted-msg">ยังไม่มีสถิติ — ลุยด่านแรกเพื่อขึ้นทำเนียบได้เลย!</div>`;
+      return;
+    }
+    listEl.innerHTML = rows
+      .map(
+        (r, i) => `
+      <div class="lb-row">
+        <span><strong>#${i + 1}</strong> ${r.name || "นักสู้"} <small>(LV.${r.level || 1})</small></span>
+        <span>🏆 ${r.score || 0}</span>
+      </div>`
+      )
+      .join("");
+  }
+
+  async refreshOpenRooms() {
+    const countEl = document.getElementById("online-room-count");
+    const listEl = document.getElementById("online-rooms-list");
+    if (!listEl) return;
+    const rooms = await this.mp.listOpenRooms();
+    if (countEl) countEl.textContent = String(rooms.length);
+    if (!rooms.length) {
+      listEl.innerHTML = `<div class="muted-msg">ยังไม่มีห้องออนไลน์ กด "สร้างห้อง (สูงสุด 4 คน)" ได้เลย!</div>`;
+      return;
+    }
+    listEl.innerHTML = rooms
+      .map((r) => {
+        const pCount = r.players ? Object.keys(r.players).length : 0;
+        return `
+        <div class="room-row">
+          <span>ห้อง <strong>${r.roomId}</strong> • ด่าน ${r.stage || 1} (${pCount}/${MAX_ROOM_PLAYERS} คน)</span>
+          <button type="button" class="btn btn-accent btn-sm" data-join-code="${r.roomId}">เข้าร่วม</button>
+        </div>`;
+      })
+      .join("");
+    listEl.querySelectorAll("[data-join-code]").forEach((btn) => {
+      btn.addEventListener("click", () => this.handleJoinRoom(btn.dataset.joinCode));
+    });
+  }
+
+  async handleCreateRoom() {
+    if (!this.updateNameAuthUI()) {
+      this.showToast("ชื่อผู้เล่นไม่ได้รับอนุญาตให้ใช้ตัวละครนี้");
+      return;
+    }
+    try {
+      const headUrl = loadSinglePlayerHeadUrl();
+      await this.mp.createRoom(
+        {
+          playerName: this.profile.name,
+          classId: this.profile.selectedClassId,
+          headUrl,
+          stage: this.profile.stage || 1
+        },
+        (room) => this.onRoomUpdate(room)
+      );
+      this.showToast(`สร้างห้อง ${this.mp.roomId} สำเร็จ! (สูงสุด 4 คน)`);
+    } catch (err) {
+      this.showToast(err.message || "สร้างห้องไม่สำเร็จ");
+    }
+  }
+
+  async handleJoinRoom(code) {
+    if (!this.updateNameAuthUI()) {
+      this.showToast("ชื่อผู้เล่นไม่ได้รับอนุญาตให้ใช้ตัวละครนี้");
+      return;
+    }
+    try {
+      const headUrl = loadSinglePlayerHeadUrl();
+      await this.mp.joinRoom(
+        code,
+        {
+          playerName: this.profile.name,
+          classId: this.profile.selectedClassId,
+          headUrl
+        },
+        (room) => this.onRoomUpdate(room)
+      );
+      this.showToast(`เข้าห้อง ${this.mp.roomId} แล้ว!`);
+    } catch (err) {
+      this.showToast(err.message || "เข้าห้องไม่สำเร็จ");
+    }
+  }
+
+  async handleLeaveRoom() {
+    await this.mp.leaveRoom();
+    document.getElementById("room-waiting-box")?.classList.add("hidden");
+    this.refreshOpenRooms();
+  }
+
+  onRoomUpdate(room) {
+    const box = document.getElementById("room-waiting-box");
+    if (!room) {
+      box?.classList.add("hidden");
+      if (this.battleActive && this.isOnlineMatch) {
+        this.showToast("ห้องถูกปิดแล้ว");
+        this.exitBattleToLobby();
+      }
+      return;
+    }
+
+    if (room.status === "waiting") {
+      box?.classList.remove("hidden");
+      document.getElementById("waiting-room-code").textContent = room.roomId;
+      const players = Object.values(room.players || {});
+      document.getElementById("waiting-room-players").innerHTML = players
+        .map((p) => `<span class="waiting-player-pill">🥊 ${p.name} (${p.id === room.hostId ? "Host" : "P"})</span>`)
+        .join("");
+      const startBtn = document.getElementById("btn-room-start");
+      if (startBtn) startBtn.classList.toggle("hidden", !this.mp.isHost);
+      return;
+    }
+
+    if (room.status === "playing") {
+      if (!this.battleActive) {
+        this.startOnlineMatch(room);
+      } else {
+        this.applyOnlineRoomSync(room);
+      }
+    }
+  }
+
+  // =====================================================================
+  // BATTLE ENGINE (2.5D BEAT-'EM-UP WAVES)
+  // =====================================================================
+  startSinglePlayerStage(stageNum) {
+    if (!this.catalog) {
+      this.showToast("⏳ กำลังโหลดข้อมูลตัวละคร...");
+      return;
+    }
+    if (!this.updateNameAuthUI()) {
+      this.showToast("ชื่อผู้เล่นไม่ได้รับอนุญาตให้ใช้ตัวละครนี้");
+      return;
+    }
+    this.isOnlineMatch = false;
+    this.initBattleState(stageNum, [this.createLocalPlayerEntity(180, 420)]);
+  }
+
+  startOnlineMatch(room) {
+    this.isOnlineMatch = true;
+    const roomPlayers = Object.values(room.players || {});
+    const entities = roomPlayers.map((rp, idx) => {
+      if (rp.id === this.mp.playerId) {
+        return this.createLocalPlayerEntity(160 + idx * 55, 370 + idx * 40);
+      }
+      const cls = this.catalog.players[rp.classId] || Object.values(this.catalog.players)[0];
+      return {
+        id: rp.id,
+        name: rp.name,
+        isLocal: false,
+        classId: cls.id,
+        x: rp.x || 160 + idx * 55,
+        y: rp.y || 370 + idx * 40,
+        z: rp.z || 0,
+        vz: 0,
+        facing: rp.facing || 1,
+        hp: rp.hp || cls.hp,
+        maxHp: rp.maxHp || cls.hp,
+        sp: 100,
+        maxSp: 100,
+        atk: cls.atk,
+        speed: cls.speed,
+        jumpPower: cls.jumpPower || 480,
+        attackRange: cls.attackRange || 72,
+        skillType: cls.skillType,
+        bodyUrl: cls.bodyUrl,
+        sprites: cls.sprites || null,
+        actionState: rp.actionState || "idle",
+        headUrl: rp.headUrl || "",
+        headTransform: cls.headTransform,
+        reaction: rp.reaction || "idle",
+        hitCount: rp.hitCount || 0,
+        hurtTimer: 0,
+        attackAnimTimer: 0,
+        shieldHp: 0,
+        heldProp: null
+      };
+    });
+    this.initBattleState(room.stage || 1, entities);
+  }
+
+  createLocalPlayerEntity(x, y) {
+    const cls = this.catalog.players[this.profile.selectedClassId] || Object.values(this.catalog.players)[0];
+    const heads = loadActiveReactionHeads();
+    return {
+      id: this.mp.playerId,
+      name: this.profile.name || "นักสู้",
+      isLocal: true,
+      classId: cls.id,
+      x,
+      y,
+      z: 0,
+      vz: 0,
+      facing: 1,
+      hp: cls.hp,
+      maxHp: cls.hp,
+      sp: 100,
+      maxSp: 100,
+      atk: cls.atk,
+      speed: cls.speed,
+      jumpPower: cls.jumpPower || 480,
+      attackRange: cls.attackRange || 72,
+      scale: cls.scale || 1,
+      skillType: cls.skillType,
+      skillName: cls.skillName,
+      attackEffectId: cls.attackEffectId || "fx_hit",
+      skillEffectId: cls.skillEffectId || "fx_skill",
+      skillProjectile: Boolean(cls.skillProjectile),
+      skillDamage: Number(cls.skillDamage || 0),
+      skillRange: Number(cls.skillRange || 130),
+      bodyUrl: cls.bodyUrl,
+      sprites: cls.sprites || null,
+      sounds: cls.sounds || null,
+      actionState: "idle",
+      headUrl: heads.urls.idle,
+      headTransform: cls.headTransform,
+      reaction: "idle",
+      hitCount: 0,
+      hurtTimer: 0,
+      attackAnimTimer: 0,
+      lastAttackAt: 0,
+      lastSkillAt: 0,
+      comboStep: 0,
+      shieldHp: 0,
+      atkBuff: 0,
+      atkBuffUntil: 0,
+      speedBuff: 0,
+      speedBuffUntil: 0,
+      heldProp: null
+    };
+  }
+
+  initBattleState(stageNum, playerEntities) {
+    const bgs = Object.values(this.catalog.backgrounds || {}).sort((a, b) => (a.stage || 1) - (b.stage || 1));
+    const bg = bgs[(stageNum - 1) % Math.max(1, bgs.length)];
+
+    let wType = bg?.weatherType || "none";
+    if (wType === "random") {
+      const pool = ["snow", "rain", "wind", "meteor", "lightning"];
+      wType = pool[Math.floor(Math.random() * pool.length)];
+    }
+    const weather = {
+      type: wType,
+      windForce: Number(bg?.weatherWindForce ?? (wType === "wind" ? -75 : 0)),
+      damage: Number(bg?.weatherDamage ?? 30),
+      slowPct: Number(bg?.weatherSlowPct ?? (wType === "snow" ? 20 : wType === "rain" ? 15 : 0))
+    };
+
+    const demonModePref = document.getElementById("demon-mode-select")?.value || "auto";
+    let demonActive = false;
+    if (demonModePref === "on") {
+      demonActive = true;
+    } else if (demonModePref === "auto" && bg?.demonEnabled !== false) {
+      const chance = Number(bg?.demonChance ?? 50);
+      demonActive = Math.random() * 100 < chance;
+    }
+
+    this.state = {
+      stage: stageNum,
+      wave: 1,
+      maxWaves: bg?.waveCount || 3,
+      score: 0,
+      background: bg,
+      players: playerEntities,
+      enemies: [],
+      props: [],
+      itemDrops: [],
+      effects: [],
+      projectiles: [],
+      floatingTexts: [],
+      nearPropId: null,
+      weather,
+      meteors: [],
+      lastMeteorAt: performance.now(),
+      lightnings: [],
+      lastLightningAt: performance.now(),
+      demonActive,
+      demonTraps: [],
+      lastDemonAt: performance.now()
+    };
+
+    this.spawnPropsForStage();
+    if (!this.isOnlineMatch || this.mp.isHost) {
+      this.spawnWave(1);
+    }
+
+    if (demonActive) {
+      setTimeout(() => this.showToast("😈 จอมมารบุกแกล้งในด่านนี้! ระวังกับดัก!"), 1200);
+    }
+
+    this.startStageBgm(bg);
+
+    document.getElementById("lobby-screen")?.classList.add("hidden");
+    document.getElementById("battle-screen")?.classList.remove("hidden");
+    document.getElementById("battle-result-modal")?.classList.add("hidden");
+
+    const canvas = document.getElementById("game-canvas");
+    if (!this.renderer && canvas) {
+      this.renderer = new GameRenderer(canvas);
+    }
+    this.renderer?.resize();
+
+    this.battleActive = true;
+    this.lastFrameTime = performance.now();
+    this.loop(this.lastFrameTime);
+  }
+
+  spawnPropsForStage() {
+    const propDefs = Object.values(this.catalog.props || {});
+    if (!propDefs.length) return;
+
+    const list = [];
+    let idx = 0;
+    const pushProp = (def) => {
+      const x = 220 + ((idx * 195) % 860) + (Math.random() * 60 - 30);
+      const y = FLOOR_Y_MIN + 30 + ((idx * 73) % (FLOOR_Y_MAX - FLOOR_Y_MIN - 55));
+      list.push({
+        ...def,
+        id: `prop_${idx}_${Date.now()}`,
+        x,
+        y,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rot: 0,
+        maxHp: def.hp || 60,
+        hp: def.hp || 60,
+        heldBy: null,
+        thrown: false,
+        thrownBy: null
+      });
+      idx += 1;
+    };
+
+    // 1. สิ่งของที่กำหนดจำนวน Spawn (fixed)
+    for (const def of propDefs) {
+      if (def.spawnMode === "fixed") {
+        const count = Math.max(0, Number(def.spawnCount ?? 1));
+        for (let i = 0; i < count; i++) pushProp(def);
+      }
+    }
+
+    // 2. สิ่งของแบบสุ่ม (random)
+    const randomPool = propDefs.filter((d) => d.spawnMode !== "fixed");
+    const randomCount = randomPool.length ? 4 : 0;
+    for (let i = 0; i < randomCount; i++) {
+      const def = randomPool[Math.floor(Math.random() * randomPool.length)];
+      pushProp(def);
+    }
+
+    this.state.props = list;
+  }
+
+  spawnWave(waveNum) {
+    const monsters = Object.values(this.catalog.monsters || {});
+    const normals = monsters.filter((m) => m.tier === "normal");
+    const miniboss = monsters.find((m) => m.id === this.state.background?.minibossId) || monsters.find((m) => m.tier === "miniboss");
+    const boss = monsters.find((m) => m.id === this.state.background?.bossId) || monsters.find((m) => m.tier === "boss");
+
+    const spawned = [];
+    const scaleMult = 1 + (this.state.stage - 1) * 0.22;
+    let idx = 0;
+
+    // 1. มอนสเตอร์ที่กำหนดจำนวน Spawn (fixed)
+    for (const tmpl of monsters) {
+      if (tmpl.spawnMode === "fixed") {
+        const count = Math.max(0, Number(tmpl.spawnCount ?? 1));
+        for (let c = 0; c < count; c++) {
+          spawned.push(this.createEnemyFromTemplate(tmpl, 880 + (idx % 3) * 90, 340 + ((idx * 55) % 190), scaleMult, idx++));
+        }
+      }
+    }
+
+    // 2. มอนสเตอร์แบบสุ่ม (random)
+    const randomNormals = normals.filter((m) => m.spawnMode !== "fixed");
+    const normalCount = 2 + waveNum;
+    for (let i = 0; i < normalCount; i++) {
+      const pool = randomNormals.length ? randomNormals : normals;
+      const tmpl = pool[Math.floor(Math.random() * Math.max(1, pool.length))] || monsters[0];
+      if (!tmpl) continue;
+      spawned.push(this.createEnemyFromTemplate(tmpl, 920 + (i % 3) * 85, 345 + ((i * 55) % 190), scaleMult, idx++));
+    }
+
+    if (waveNum === Math.max(2, this.state.maxWaves - 1) && miniboss && miniboss.spawnMode !== "fixed") {
+      spawned.push(this.createEnemyFromTemplate(miniboss, 1080, 430, scaleMult, 90));
+    }
+    if (waveNum >= this.state.maxWaves && boss && boss.spawnMode !== "fixed") {
+      spawned.push(this.createEnemyFromTemplate(boss, 1110, 435, scaleMult, 99));
+    }
+
+    // 3. ไอเทมที่กำหนดจำนวน Spawn (fixed) ประจำเวฟ
+    for (const item of Object.values(this.catalog.items || {})) {
+      if (item.spawnMode === "fixed") {
+        const count = Math.max(0, Number(item.spawnCount ?? 1));
+        for (let c = 0; c < count; c++) {
+          this.state.itemDrops.push({
+            ...item,
+            dropId: `drop_fix_${Date.now()}_${c}_${Math.random().toString(36).slice(2, 6)}`,
+            x: 340 + Math.random() * 580,
+            y: FLOOR_Y_MIN + 40 + Math.random() * (FLOOR_Y_MAX - FLOOR_Y_MIN - 80)
+          });
+        }
+      }
+    }
+
+    this.state.enemies = spawned;
+    this.showToast(`🔥 WAVE ${waveNum} / ${this.state.maxWaves}!`);
+  }
+
+  createEnemyFromTemplate(tmpl, x, y, scaleMult, idx) {
+    const maxHp = Math.round((tmpl.hp || 120) * scaleMult);
+    return {
+      ...tmpl,
+      id: `en_${Date.now()}_${idx}`,
+      x,
+      y,
+      z: 0,
+      vz: 0,
+      facing: -1,
+      hp: maxHp,
+      maxHp,
+      atk: Math.round((tmpl.atk || 14) * scaleMult),
+      hurtTimer: 0,
+      attackAnimTimer: 0,
+      hitCount: 0,
+      lastAttackAt: 0,
+      reaction: "idle"
+    };
+  }
+
+  getLocalPlayer() {
+    return this.state.players.find((p) => p.isLocal);
+  }
+
+  triggerPlayerJump() {
+    const p = this.getLocalPlayer();
+    if (!p || p.hp <= 0 || p.z > 0) return;
+    p.vz = p.jumpPower || 480;
+    this.playSoundUrl(p.sounds?.jump, 420, 0.08);
+  }
+
+  handleAttackPress() {
+    const p = this.getLocalPlayer();
+    if (!p || p.hp <= 0) return;
+
+    // ถ้าอยู่ใกล้สิ่งของและยังไม่ได้ถือ -> กดโจมตีคือการจับสิ่งของขึ้นมา
+    if (!p.heldProp) {
+      const nearest = findNearestThrowableProp(p, this.state.props);
+      if (nearest) {
+        nearest.heldBy = p.id;
+        p.heldProp = nearest;
+        this.playSoundUrl(nearest.sounds?.grab, 480, 0.08);
+        if (this.isOnlineMatch && !this.mp.isHost) {
+          this.mp.pushClientAction({ type: "pickup", propId: nearest.id });
+        }
+        return;
+      }
+    }
+
+    // ถ้าไม่ได้จับของ -> โจมตีปกติ
+    if (!p.heldProp) {
+      this.triggerPlayerAttack();
+    }
+  }
+
+  handleAttackRelease() {
+    const p = this.getLocalPlayer();
+    if (!p || p.hp <= 0 || !p.heldProp) return;
+
+    // เมื่อปล่อยปุ่มขณะถือของ -> โยนสิ่งของออกไป!
+    const prop = p.heldProp;
+    p.heldProp = null;
+    prop.heldBy = null;
+    prop.thrown = true;
+    prop.thrownBy = p.id;
+    prop.x = p.x + p.facing * 26;
+    prop.y = p.y;
+    prop.z = (p.z || 0) + 54;
+    prop.vx = p.facing * 650;
+    prop.vy = 0;
+    prop.vz = 240;
+    this.playTone(320, 0.1);
+    if (this.isOnlineMatch && !this.mp.isHost) {
+      this.mp.pushClientAction({ type: "throw", propId: prop.id, x: prop.x, y: prop.y, facing: p.facing });
+    }
+  }
+
+  triggerPlayerAttack() {
+    const p = this.getLocalPlayer();
+    if (!p || p.hp <= 0) return;
+    const now = performance.now();
+    if (now - p.lastAttackAt < 250) return;
+    p.lastAttackAt = now;
+    p.attackAnimTimer = 0.22;
+    p.comboStep = (p.comboStep + 1) % 3;
+    this.playSoundUrl(p.sounds?.attack, 220 + p.comboStep * 45, 0.07);
+    this.spawnCustomEffect(p.attackEffectId || "fx_hit", p.x + p.facing * 42, p.y, (p.z || 0) + 32, "#fde047", 32);
+
+    if (this.isOnlineMatch && !this.mp.isHost) {
+      this.mp.pushClientAction({ type: "attack", x: p.x, y: p.y, z: p.z, facing: p.facing, atk: this.getPlayerAtk(p) });
+      return;
+    }
+    this.resolveMeleeHit(p, this.getPlayerAtk(p) * (p.comboStep === 2 ? 1.35 : 1), p.attackRange || 74);
+  }
+
+  triggerPlayerSkill() {
+    const p = this.getLocalPlayer();
+    if (!p || p.hp <= 0) return;
+    const meta = SKILLS_META[p.skillType] || SKILLS_META.dash_strike;
+    const now = performance.now();
+    if (p.sp < meta.spCost) {
+      this.showToast("SP ไม่พอใช้สกิล!");
+      return;
+    }
+    if (now - p.lastSkillAt < meta.cooldownMs) return;
+
+    p.sp -= meta.spCost;
+    p.lastSkillAt = now;
+    p.attackAnimTimer = 0.35;
+    p.skillAnimTimer = 0.45;
+    p.reaction = "charging";
+    setTimeout(() => {
+      if (p.hp > 0 && p.reaction === "charging") p.reaction = "idle";
+    }, 320);
+
+    this.playSoundUrl(p.sounds?.skill, 540, 0.16);
+    const fxId = p.skillEffectId || "fx_skill";
+    this.spawnCustomEffect(fxId, p.x + p.facing * 45, p.y, (p.z || 0) + 24, "#38bdf8", 78);
+
+    const dmg = p.skillDamage > 0 ? p.skillDamage : this.getPlayerAtk(p) * 2.1;
+    const range = p.skillRange || 130;
+
+    if (p.skillProjectile) {
+      this.launchSkillProjectile({
+        ownerType: "player",
+        ownerId: p.id,
+        effectId: fxId,
+        x: p.x + p.facing * 36,
+        y: p.y,
+        z: (p.z || 0) + 32,
+        facing: p.facing,
+        damage: dmg,
+        maxDist: Math.max(260, range * 2)
+      });
+    }
+
+    if (p.skillType === "dash_strike") {
+      p.x += p.facing * 110;
+      clampToArena(p);
+    } else if (p.skillType === "meteor_slam" && p.z === 0) {
+      p.vz = 320;
+    }
+
+    if (this.isOnlineMatch && !this.mp.isHost) {
+      this.mp.pushClientAction({ type: "skill", x: p.x, y: p.y, z: p.z, facing: p.facing, atk: dmg });
+      return;
+    }
+    this.resolveMeleeHit(p, dmg, range, false);
+  }
+
+  triggerPlayerGrabOrThrow() {
+    const p = this.getLocalPlayer();
+    if (!p || p.hp <= 0) return;
+
+    if (p.heldProp) {
+      const prop = p.heldProp;
+      p.heldProp = null;
+      prop.heldBy = null;
+      prop.thrown = true;
+      prop.thrownBy = p.id;
+      prop.x = p.x + p.facing * 26;
+      prop.y = p.y;
+      prop.z = (p.z || 0) + 54;
+      prop.vx = p.facing * 650;
+      prop.vy = 0;
+      prop.vz = 240;
+      this.playTone(320, 0.1);
+      if (this.isOnlineMatch && !this.mp.isHost) {
+        this.mp.pushClientAction({ type: "throw", propId: prop.id, x: prop.x, y: prop.y, facing: p.facing });
+      }
+      return;
+    }
+
+    const nearest = findNearestThrowableProp(p, this.state.props);
+    if (nearest) {
+      nearest.heldBy = p.id;
+      p.heldProp = nearest;
+      this.playTone(480, 0.08);
+      if (this.isOnlineMatch && !this.mp.isHost) {
+        this.mp.pushClientAction({ type: "pickup", propId: nearest.id });
+      }
+    }
+  }
+
+  getPlayerAtk(p) {
+    const now = performance.now();
+    const buff = now < (p.atkBuffUntil || 0) ? p.atkBuff || 0 : 0;
+    const debuff = now < (p.atkDebuffUntil || 0) ? p.atkDebuff || 0 : 0;
+    return Math.max(5, (p.atk || 25) + buff - debuff);
+  }
+
+  resolveMeleeHit(attacker, damage, rangeX = 76, directional = true) {
+    const dmg = Math.round(damage);
+    for (const enemy of this.state.enemies) {
+      if (checkBeltHit(attacker, enemy, { rangeX, rangeY: 48, directional })) {
+        this.damageEntity(enemy, dmg, attacker.facing, attacker);
+      }
+    }
+    // ตีสิ่งของในฉากที่ทำลายได้
+    for (const prop of this.state.props) {
+      if (prop.hp <= 0 || prop.heldBy || prop.thrown || !prop.destructible) continue;
+      if (checkBeltHit(attacker, prop, { rangeX, rangeY: 45, directional })) {
+        prop.hp -= dmg;
+        this.spawnEffect(prop.x, prop.y, 20, "#fb923c", 32);
+        if (prop.hp <= 0) {
+          this.onPropBroken(prop);
+        }
+      }
+    }
+  }
+
+  damageEntity(target, dmg, knockDir = 1, attacker = null) {
+    let actual = dmg;
+    if (target.shieldHp > 0) {
+      const absorbed = Math.min(target.shieldHp, actual);
+      target.shieldHp -= absorbed;
+      actual -= absorbed;
+    }
+    target.hp = Math.max(0, target.hp - actual);
+    target.hurtTimer = 0.24;
+    target.hitCount = (target.hitCount || 0) + 1;
+    target.reaction = "hurt";
+    target.x += knockDir * 16;
+    clampToArena(target);
+
+    this.spawnEffect(target.x, target.y, (target.z || 0) + 34, "#fde047", 36);
+    this.spawnFloatingText(target.x, target.y - (target.z || 0) - 64, `-${actual}`, "#fde047");
+    if (target.sounds?.hurt) this.playSoundUrl(target.sounds.hurt, 180, 0.07);
+
+    if (target.hp <= 0 && attacker && target.expReward) {
+      if (target.sounds?.die) this.playSoundUrl(target.sounds.die, 140, 0.15);
+      this.state.score += target.expReward;
+      this.grantBattleExp(target.expReward);
+      if (Math.random() < (this.settings?.dropChance ?? 0.42)) {
+        this.spawnRandomItemDrop(target.x, target.y);
+      }
+    }
+  }
+
+  onPropBroken(prop) {
+    this.playSoundUrl(prop.sounds?.hit, 190, 0.12);
+    if (prop.brokenSpriteUrl) {
+      this.state.effects.push({
+        x: prop.x,
+        y: prop.y,
+        z: 18,
+        spriteUrl: prop.brokenSpriteUrl,
+        offsetX: prop.offsetX || 0,
+        offsetY: prop.offsetY || 0,
+        scale: prop.scale || 1,
+        radius: 42,
+        life: 0.55,
+        maxLife: 0.55
+      });
+    } else {
+      this.spawnEffect(prop.x, prop.y, 22, "#f97316", 46);
+    }
+    if (Math.random() < 0.65) {
+      this.spawnRandomItemDrop(prop.x, prop.y);
+    }
+  }
+
+  spawnRandomItemDrop(x, y) {
+    const all = Object.values(this.catalog.items || {});
+    const pool = all.filter((i) => i.spawnMode !== "fixed");
+    const items = pool.length ? pool : all;
+    if (!items.length) return;
+    const tmpl = items[Math.floor(Math.random() * items.length)];
+    if (tmpl.sounds?.drop) this.playSoundUrl(tmpl.sounds.drop, 520, 0.08);
+    this.state.itemDrops.push({
+      ...tmpl,
+      dropId: `drop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      x,
+      y
+    });
+  }
+
+  grantBattleExp(amount) {
+    const res = grantExpToProfile(this.profile, amount);
+    this.profile = res.profile;
+    if (res.leveledUp) {
+      const p = this.getLocalPlayer();
+      const cls = this.catalog.players[this.profile.selectedClassId];
+      if (p && cls?.nextClassId && this.profile.level >= (cls.promoteLevel || 99)) {
+        const nextCls = this.catalog.players[cls.nextClassId];
+        if (nextCls) {
+          this.profile.selectedClassId = nextCls.id;
+          savePlayerProfile(this.profile);
+          p.classId = nextCls.id;
+          p.maxHp = nextCls.hp;
+          p.hp = nextCls.hp;
+          p.atk = nextCls.atk;
+          p.speed = nextCls.speed;
+          p.bodyUrl = nextCls.bodyUrl;
+          p.skillType = nextCls.skillType;
+          p.skillName = nextCls.skillName;
+          this.spawnEffect(p.x, p.y, 40, "#facc15", 72);
+          this.showToast(`✨ เลเวลอัป! อัปคลาสเป็น ${nextCls.name}!`);
+        }
+      }
+    }
+  }
+
+  updateWeatherAndDemons(dt, now) {
+    // อุกกาบาตตก
+    if (this.state.weather?.type === "meteor" && now - this.state.lastMeteorAt > 3400) {
+      this.state.lastMeteorAt = now;
+      const target = this.getLocalPlayer();
+      const mx = target ? target.x + (Math.random() * 140 - 70) : 250 + Math.random() * 750;
+      const my = target ? target.y + (Math.random() * 60 - 30) : FLOOR_Y_MIN + 80;
+      this.state.meteors.push({ x: mx, y: my, z: 420, vz: -460 });
+    }
+
+    this.state.meteors = this.state.meteors.filter((m) => {
+      m.z += m.vz * dt;
+      if (m.z <= 0) {
+        this.spawnEffect(m.x, m.y, 12, "#f97316", 62);
+        const dmg = this.state.weather?.damage || 30;
+        for (const pl of this.state.players) {
+          if (pl.hp > 0 && Math.hypot(pl.x - m.x, pl.y - m.y) < 58 && (pl.z || 0) < 40) {
+            this.damageEntity(pl, dmg, pl.x >= m.x ? 1 : -1);
+          }
+        }
+        return false;
+      }
+      return true;
+    });
+
+    // ฟ้าผ่า (Lightning)
+    if (this.state.weather?.type === "lightning" && now - (this.state.lastLightningAt || 0) > 3800) {
+      this.state.lastLightningAt = now;
+      const target = this.getLocalPlayer();
+      const lx = target ? target.x + (Math.random() * 140 - 70) : 250 + Math.random() * 750;
+      const ly = target ? target.y + (Math.random() * 50 - 25) : FLOOR_Y_MIN + 80;
+      this.state.lightnings.push({ x: lx, y: ly, life: 0.35, maxLife: 0.35 });
+      this.playTone(160, 0.18);
+      const dmg = this.state.weather?.damage || 35;
+      for (const pl of this.state.players) {
+        if (pl.hp > 0 && Math.hypot(pl.x - lx, pl.y - ly) < 58) {
+          this.damageEntity(pl, dmg, pl.x >= lx ? 1 : -1);
+        }
+      }
+    }
+    this.state.lightnings = (this.state.lightnings || []).filter((lt) => {
+      lt.life -= dt;
+      return lt.life > 0;
+    });
+
+    // โหมดจอมมารแกล้งผู้เล่น
+    if (this.state.demonActive) {
+      const demons = Object.values(this.catalog.demons || {}).filter((d) => d.enabled !== false);
+      if (demons.length && now - this.state.lastDemonAt > 4200) {
+        this.state.lastDemonAt = now;
+        const pool = demons.filter((d) => d.spawnMode === "fixed");
+        const pickList = pool.length ? pool : demons;
+        const tmpl = pickList[Math.floor(Math.random() * pickList.length)];
+        const target = this.getLocalPlayer();
+        if (tmpl && target) {
+          if (tmpl.sounds?.spawn) this.playSoundUrl(tmpl.sounds.spawn, 280, 0.14);
+          this.state.demonTraps.push({
+            ...tmpl,
+            x: Math.max(60, Math.min(ARENA_WIDTH - 60, target.x + (Math.random() * 140 - 70))),
+            y: Math.max(FLOOR_Y_MIN + 20, Math.min(FLOOR_Y_MAX - 20, target.y + (Math.random() * 50 - 25))),
+            z: 0,
+            life: (tmpl.durationMs || 2500) / 1000,
+            triggered: false
+          });
+        }
+      }
+    }
+
+    this.state.demonTraps = this.state.demonTraps.filter((trap) => {
+      trap.life -= dt;
+      if (!trap.triggered) {
+        for (const pl of this.state.players) {
+          if (pl.hp > 0 && Math.hypot(pl.x - trap.x, pl.y - trap.y) < 42 && (pl.z || 0) < 40) {
+            trap.triggered = true;
+            if (trap.sounds?.trigger) this.playSoundUrl(trap.sounds.trigger, 170, 0.14);
+            const pwr = Number(trap.power || 30);
+            if (trap.effectType === "fire" || trap.effectType === "bomb" || trap.effectType === "debuff_hp") {
+              this.damageEntity(pl, pwr, pl.x >= trap.x ? 1 : -1);
+            } else if (trap.effectType === "water") {
+              pl.x += (pl.x >= trap.x ? 1 : -1) * 90;
+              clampToArena(pl);
+              this.damageEntity(pl, Math.round(pwr * 0.5), pl.x >= trap.x ? 1 : -1);
+            } else if (trap.effectType === "ice_crystal") {
+              this.damageEntity(pl, Math.round(pwr * 0.7), pl.x >= trap.x ? 1 : -1);
+              pl.speedBuff = -85;
+              pl.speedBuffUntil = now + (trap.durationMs || 3200);
+              this.spawnFloatingText(pl.x, pl.y - 72, `🧊 แช่แข็ง!`, "#67e8f9");
+            } else if (trap.effectType === "debuff_atk") {
+              pl.atkDebuff = pwr;
+              pl.atkDebuffUntil = now + (trap.durationMs || 6000);
+              this.spawnFloatingText(pl.x, pl.y - 72, `😈 ATK -${pwr}`, "#eab308");
+            }
+            return false;
+          }
+        }
+      }
+      return trap.life > 0;
+    });
+  }
+
+  spawnCustomEffect(effectId, x, y, z, fallbackColor = "#fde047", fallbackRadius = 36) {
+    const ef = this.catalog?.effects?.[effectId];
+    if (ef?.sounds?.play) {
+      this.playSoundUrl(ef.sounds.play, 440, 0.1);
+    }
+    const dur = ef?.durationMs ? ef.durationMs / 1000 : 0.28;
+    this.state.effects.push({
+      x,
+      y,
+      z,
+      color: ef?.color || fallbackColor,
+      radius: fallbackRadius,
+      layer: ef?.layer || "front",
+      spriteUrl: ef?.spriteUrl || "",
+      offsetX: ef?.offsetX || 0,
+      offsetY: ef?.offsetY || 0,
+      scale: ef?.scale || 1,
+      life: dur,
+      maxLife: dur
+    });
+  }
+
+  launchSkillProjectile({ ownerType, ownerId, effectId, x, y, z, facing, damage, maxDist = 420 }) {
+    const ef = this.catalog?.effects?.[effectId];
+    this.state.projectiles.push({
+      ownerType,
+      ownerId,
+      x,
+      y,
+      z,
+      facing,
+      vx: facing * 460,
+      damage,
+      traveled: 0,
+      maxDist,
+      color: ef?.color || (ownerType === "enemy" ? "#ef4444" : "#38bdf8"),
+      spriteUrl: ef?.spriteUrl || "",
+      offsetX: ef?.offsetX || 0,
+      offsetY: ef?.offsetY || 0,
+      scale: ef?.scale || 1
+    });
+  }
+
+  spawnEffect(x, y, z, color, radius = 36) {
+    this.state.effects.push({ x, y, z, color, radius, life: 0.28, maxLife: 0.28 });
+  }
+
+  spawnFloatingText(x, y, text, color = "#fde047") {
+    this.state.floatingTexts.push({ x, y, text, color, life: 0.75, maxLife: 0.75 });
+  }
+
+  loop(now) {
+    if (!this.battleActive) return;
+    const dt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
+    this.lastFrameTime = now;
+
+    this.update(dt, now);
+    this.renderer?.render(this.state, now / 1000);
+    this.updateBattleHUD(now / 1000);
+
+    this.rafId = requestAnimationFrame((t) => this.loop(t));
+  }
+
+  update(dt, now) {
+    const gravity = this.settings?.gravity || 1250;
+    const localP = this.getLocalPlayer();
+
+    // 1. Local Player Movement (Joystick + Keyboard)
+    if (localP && localP.hp > 0) {
+      let mx = this.joyInput.x;
+      let my = this.joyInput.y;
+      if (this.keys.has("a") || this.keys.has("arrowleft")) mx -= 1;
+      if (this.keys.has("d") || this.keys.has("arrowright")) mx += 1;
+      if (this.keys.has("w") || this.keys.has("arrowup")) my -= 1;
+      if (this.keys.has("s") || this.keys.has("arrowdown")) my += 1;
+
+      const mag = Math.hypot(mx, my);
+      if (mag > 0.05) {
+        const isRunning = mag > 0.78 || this.keys.has("shift");
+        if (mag > 1) {
+          mx /= mag;
+          my /= mag;
+        }
+        const spdBuff = now < (localP.speedBuffUntil || 0) ? localP.speedBuff || 0 : 0;
+        const slowFactor = 1 - Math.min(0.65, (this.state.weather?.slowPct || 0) / 100);
+        const runMult = isRunning ? 1.32 : 1.0;
+        const spd = ((localP.speed || 230) + spdBuff) * runMult * slowFactor;
+        localP.x += mx * spd * dt;
+        localP.y += my * (spd * 0.72) * dt;
+        if (Math.abs(mx) > 0.08) localP.facing = mx >= 0 ? 1 : -1;
+        localP.isMoving = true;
+        localP.isRunning = isRunning;
+      } else {
+        localP.isMoving = false;
+        localP.isRunning = false;
+      }
+
+      // แรงลมพัดตัวละครถอย/เลื่อนตามสภาวะอากาศของด่าน
+      if (this.state.weather?.windForce) {
+        localP.x += this.state.weather.windForce * dt;
+      }
+
+      localP.sp = Math.min(localP.maxSp, localP.sp + 9 * dt);
+      stepVerticalJump(localP, dt, gravity);
+      resolvePropObstacles(localP, this.state.props);
+      clampToArena(localP);
+
+      const nearProp = findNearestThrowableProp(localP, this.state.props);
+      this.state.nearPropId = nearProp?.id || null;
+    }
+
+    // 2. Timers & actionState on all players
+    for (const p of this.state.players) {
+      if (p.hurtTimer > 0) p.hurtTimer = Math.max(0, p.hurtTimer - dt);
+      if (p.attackAnimTimer > 0) p.attackAnimTimer = Math.max(0, p.attackAnimTimer - dt);
+      if (p.skillAnimTimer > 0) p.skillAnimTimer = Math.max(0, p.skillAnimTimer - dt);
+      if (p.hurtTimer === 0 && p.reaction === "hurt") {
+        p.reaction = p.hp / p.maxHp <= 0.35 ? "low_hp" : "idle";
+      }
+      if (p.isLocal) {
+        p.actionState =
+          p.hurtTimer > 0
+            ? "hurt"
+            : p.skillAnimTimer > 0
+            ? "skill"
+            : p.attackAnimTimer > 0
+            ? "attack"
+            : p.z > 2
+            ? "jump"
+            : p.isRunning
+            ? "run"
+            : p.isMoving
+            ? "walk"
+            : "idle";
+      }
+    }
+
+    // 3. Authoritative Simulation (Single Player OR Online Host)
+    if (!this.isOnlineMatch || this.mp.isHost) {
+      // Thrown Props
+      for (const prop of this.state.props) {
+        if (!prop.thrown || prop.hp <= 0) continue;
+        const res = stepThrownProp(prop, dt, gravity);
+
+        // ชนศัตรู
+        for (const enemy of this.state.enemies) {
+          if (enemy.hp > 0 && Math.abs(enemy.x - prop.x) < 42 && Math.abs(enemy.y - prop.y) < 38) {
+            this.damageEntity(enemy, prop.throwDamage || 75, prop.vx >= 0 ? 1 : -1, localP);
+            prop.hp = 0;
+            this.onPropBroken(prop);
+            break;
+          }
+        }
+        // โยนใส่ผู้เล่นด้วยกัน (ถ้าเปิด friendlyFireThrow และไม่ใช่คนปาเอง)
+        if (prop.hp > 0 && this.settings?.friendlyFireThrow) {
+          for (const pl of this.state.players) {
+            if (pl.hp > 0 && pl.id !== prop.thrownBy && Math.abs(pl.x - prop.x) < 38 && Math.abs(pl.y - prop.y) < 34) {
+              this.damageEntity(pl, Math.round((prop.throwDamage || 60) * 0.45), prop.vx >= 0 ? 1 : -1);
+              prop.hp = 0;
+              this.onPropBroken(prop);
+              break;
+            }
+          }
+        }
+        if (res.hitGround && prop.hp > 0) {
+          prop.thrown = false;
+          prop.vx = 0;
+          prop.vy = 0;
+          prop.vz = 0;
+          prop.rot = 0;
+          clampToArena(prop);
+        }
+      }
+
+      // Enemies AI
+      for (const enemy of this.state.enemies) {
+        if (enemy.hp <= 0) continue;
+        if (enemy.hurtTimer > 0) enemy.hurtTimer = Math.max(0, enemy.hurtTimer - dt);
+        if (enemy.attackAnimTimer > 0) enemy.attackAnimTimer = Math.max(0, enemy.attackAnimTimer - dt);
+        if (enemy.skillAnimTimer > 0) enemy.skillAnimTimer = Math.max(0, enemy.skillAnimTimer - dt);
+        stepVerticalJump(enemy, dt, gravity);
+
+        const action = stepEnemyAI(enemy, this.state.players, this.state.props, dt, now);
+        if (action === "attack" || action === "boss_slam") {
+          if (enemy.sounds?.attack) this.playSoundUrl(enemy.sounds.attack, 200, 0.08);
+          this.spawnCustomEffect(enemy.attackEffectId || "fx_hit", enemy.x + enemy.facing * 38, enemy.y, 28, "#ef4444", 36);
+          const range = action === "boss_slam" ? 115 : enemy.tier === "boss" ? 88 : 66;
+          for (const pl of this.state.players) {
+            if (checkBeltHit(enemy, pl, { rangeX: range, rangeY: 44, directional: action !== "boss_slam" })) {
+              this.damageEntity(pl, enemy.atk, enemy.facing);
+            }
+          }
+        }
+
+        // มอนสเตอร์ / บอส ปล่อยพลังสกิลตามที่ตั้งค่าใน Dashboard
+        if ((enemy.skillEffectId || enemy.skillProjectile) && now - (enemy.lastSkillAt || 0) >= (enemy.skillCooldownMs || 5000)) {
+          enemy.lastSkillAt = now;
+          enemy.skillAnimTimer = 0.45;
+          if (enemy.sounds?.skill) this.playSoundUrl(enemy.sounds.skill, 320, 0.14);
+          const fxId = enemy.skillEffectId || "fx_skill";
+          const dmg = enemy.skillDamage || Math.round(enemy.atk * 1.5);
+          this.spawnCustomEffect(fxId, enemy.x + enemy.facing * 40, enemy.y, 32, "#ef4444", 54);
+          if (enemy.skillProjectile) {
+            this.launchSkillProjectile({
+              ownerType: "enemy",
+              ownerId: enemy.id,
+              effectId: fxId,
+              x: enemy.x + enemy.facing * 36,
+              y: enemy.y,
+              z: (enemy.z || 0) + 32,
+              facing: enemy.facing,
+              damage: dmg,
+              maxDist: Math.max(260, (enemy.skillRange || 160) * 2)
+            });
+          } else {
+            for (const pl of this.state.players) {
+              if (checkBeltHit(enemy, pl, { rangeX: enemy.skillRange || 130, rangeY: 50, directional: false })) {
+                this.damageEntity(pl, dmg, enemy.facing);
+              }
+            }
+          }
+        }
+      }
+
+      // Item Drops Pickup
+      this.state.itemDrops = this.state.itemDrops.filter((item) => {
+        for (const pl of this.state.players) {
+          if (pl.hp > 0 && Math.hypot(pl.x - item.x, pl.y - item.y) < 42) {
+            this.applyItemPickup(pl, item);
+            return false;
+          }
+        }
+        return true;
+      });
+
+      // Wave / Stage Check
+      const aliveEnemies = this.state.enemies.filter((e) => e.hp > 0).length;
+      const alivePlayers = this.state.players.filter((p) => p.hp > 0).length;
+
+      if (alivePlayers === 0) {
+        this.finishBattle(false);
+        return;
+      }
+      if (aliveEnemies === 0) {
+        if (this.state.wave < this.state.maxWaves) {
+          this.state.wave += 1;
+          this.spawnWave(this.state.wave);
+        } else {
+          this.finishBattle(true);
+          return;
+        }
+      }
+    }
+
+    // 4. Weather Meteors, Skill Projectiles & Demon Mode Traps
+    this.updateWeatherAndDemons(dt, now);
+    this.state.projectiles = (this.state.projectiles || []).filter((proj) => {
+      const stepX = proj.vx * dt;
+      proj.x += stepX;
+      proj.traveled += Math.abs(stepX);
+      if (proj.x < 10 || proj.x > ARENA_WIDTH - 10 || proj.traveled >= proj.maxDist) return false;
+      if (proj.ownerType === "player") {
+        for (const en of this.state.enemies) {
+          if (en.hp > 0 && Math.abs(en.x - proj.x) < 42 && Math.abs(en.y - proj.y) < 40) {
+            this.damageEntity(en, Math.round(proj.damage), proj.facing, localP);
+            return false;
+          }
+        }
+      } else {
+        for (const pl of this.state.players) {
+          if (pl.hp > 0 && Math.abs(pl.x - proj.x) < 38 && Math.abs(pl.y - proj.y) < 36) {
+            this.damageEntity(pl, Math.round(proj.damage), proj.facing);
+            return false;
+          }
+        }
+      }
+      return true;
+    });
+
+    // 5. Effects & Floating Texts
+    this.state.effects = this.state.effects.filter((fx) => {
+      fx.life -= dt;
+      return fx.life > 0;
+    });
+    this.state.floatingTexts = this.state.floatingTexts.filter((ft) => {
+      ft.life -= dt;
+      ft.y -= 34 * dt;
+      return ft.life > 0;
+    });
+
+    // 5. Firebase Compact Sync
+    if (this.isOnlineMatch && localP && now - this.lastSyncAt > 85) {
+      this.lastSyncAt = now;
+      this.mp.syncPlayerState({
+        ...localP,
+        heldPropId: localP.heldProp?.id || ""
+      });
+      if (this.mp.isHost && now - this.lastHostWorldSyncAt > 110) {
+        this.lastHostWorldSyncAt = now;
+        this.mp.syncHostWorld({
+          wave: this.state.wave,
+          maxWaves: this.state.maxWaves,
+          enemies: this.state.enemies.map((e) => ({
+            id: e.id,
+            name: e.name,
+            tier: e.tier,
+            x: Math.round(e.x),
+            y: Math.round(e.y),
+            z: Math.round(e.z || 0),
+            facing: e.facing,
+            hp: Math.round(e.hp),
+            maxHp: Math.round(e.maxHp),
+            bodyUrl: e.bodyUrl,
+            headUrl: e.headUrl,
+            headTransform: e.headTransform
+          })),
+          itemDrops: this.state.itemDrops
+        });
+      }
+    }
+  }
+
+  applyOnlineRoomSync(room) {
+    // อัปเดตตำแหน่งผู้เล่นอื่นในห้อง
+    const remoteMap = room.players || {};
+    for (const [pid, rp] of Object.entries(remoteMap)) {
+      if (pid === this.mp.playerId) continue;
+      let existing = this.state.players.find((p) => p.id === pid);
+      if (existing) {
+        existing.x = rp.x ?? existing.x;
+        existing.y = rp.y ?? existing.y;
+        existing.z = rp.z ?? 0;
+        existing.facing = rp.facing ?? 1;
+        existing.hp = rp.hp ?? existing.hp;
+        existing.maxHp = rp.maxHp ?? existing.maxHp;
+        existing.reaction = rp.reaction || "idle";
+        existing.actionState = rp.actionState || "idle";
+        existing.hitCount = rp.hitCount || 0;
+        existing.isMoving = Boolean(rp.isMoving);
+        existing.attackAnimTimer = rp.attackAnimTimer || 0;
+      }
+    }
+
+    // ถ้าไม่ใช่ Host ให้รับสถานะเวฟ/มอนสเตอร์/ไอเทมดรอปจาก Host
+    if (!this.mp.isHost && room.world) {
+      this.state.wave = room.world.wave || 1;
+      this.state.maxWaves = room.world.maxWaves || 3;
+      this.state.enemies = room.world.enemies || [];
+      this.state.itemDrops = room.world.itemDrops || [];
+    }
+
+    // ถ้าเป็น Host ให้ประมวลผล Action จากผู้เล่นอื่น
+    if (this.mp.isHost && room.actions) {
+      for (const [pid, act] of Object.entries(room.actions)) {
+        if (!act || this.processedClientActions[pid] === act.at) continue;
+        this.processedClientActions[pid] = act.at;
+        const actor = this.state.players.find((p) => p.id === pid);
+        if (actor) {
+          if (act.type === "attack" || act.type === "skill") {
+            this.resolveMeleeHit(actor, act.atk || 25, act.type === "skill" ? 130 : 76, act.type !== "skill");
+          } else if (act.type === "pickup") {
+            const prop = this.state.props.find((pr) => pr.id === act.propId && !pr.heldBy);
+            if (prop) {
+              prop.heldBy = pid;
+              actor.heldProp = prop;
+            }
+          } else if (act.type === "throw" && actor.heldProp) {
+            const prop = actor.heldProp;
+            actor.heldProp = null;
+            prop.heldBy = null;
+            prop.thrown = true;
+            prop.thrownBy = pid;
+            prop.vx = (act.facing || 1) * 650;
+            prop.vz = 240;
+          }
+        }
+        this.mp.clearClientAction(pid);
+      }
+    }
+  }
+
+  applyItemPickup(player, item) {
+    this.playSoundUrl(item.sounds?.pickup, 620, 0.12);
+    const now = performance.now();
+    if (item.type === "heal") {
+      player.hp = Math.min(player.maxHp, player.hp + (item.value || 100));
+      this.spawnFloatingText(player.x, player.y - 70, `+${item.value} HP`, "#4ade80");
+    } else if (item.type === "sp") {
+      player.sp = Math.min(player.maxSp, player.sp + (item.value || 40));
+      this.spawnFloatingText(player.x, player.y - 70, `+${item.value} SP`, "#38bdf8");
+    } else if (item.type === "shield") {
+      player.shieldHp = (player.shieldHp || 0) + (item.value || 100);
+      this.spawnFloatingText(player.x, player.y - 70, `🛡️ SHIELD`, "#38bdf8");
+    } else if (item.type === "atk_boost") {
+      player.atkBuff = item.value || 15;
+      player.atkBuffUntil = now + (item.durationMs || 8000);
+      this.spawnFloatingText(player.x, player.y - 70, `🔥 ATK UP`, "#fb7185");
+    } else if (item.type === "speed_boost") {
+      player.speedBuff = item.value || 65;
+      player.speedBuffUntil = now + (item.durationMs || 8000);
+      this.spawnFloatingText(player.x, player.y - 70, `👟 SPEED UP`, "#c084fc");
+    }
+  }
+
+  updateBattleHUD(timeSec) {
+    const p = this.getLocalPlayer();
+    if (p) {
+      document.getElementById("hud-player-name").textContent = p.name;
+      document.getElementById("hud-alpha-hp-text").textContent = `${Math.round(p.hp)} / ${p.maxHp}`;
+      document.getElementById("hud-alpha-hp-fill").style.width = `${Math.max(0, (p.hp / p.maxHp) * 100)}%`;
+      document.getElementById("hud-sp-fill").style.width = `${Math.max(0, (p.sp / p.maxSp) * 100)}%`;
+      const cls = this.catalog.players[p.classId];
+      document.getElementById("hud-player-class").textContent = `LV.${this.profile.level} • คลาส ${cls?.classTier || 1} • SP ${Math.round(p.sp)}`;
+      const atkLbl = document.getElementById("lbl-attack-btn");
+      if (atkLbl) {
+        atkLbl.textContent = p.heldProp ? "ปล่อยเพื่อโยน!" : this.state.nearPropId ? "จับสิ่งของ!" : "โจมตี";
+      }
+
+      renderPortraitDisplay(document.getElementById("hud-alpha-portrait"), {
+        headUrl: p.headUrl,
+        reaction: p.reaction,
+        hp: p.hp,
+        maxHp: p.maxHp,
+        hitCount: p.hitCount,
+        hurtTimer: p.hurtTimer,
+        time: timeSec
+      });
+    }
+
+    const aliveEnemies = this.state.enemies.filter((e) => e.hp > 0);
+    const wIcon =
+      this.state.weather?.type === "snow"
+        ? "❄️"
+        : this.state.weather?.type === "rain"
+        ? "🌧️"
+        : this.state.weather?.type === "wind"
+        ? "💨"
+        : this.state.weather?.type === "meteor"
+        ? "☄️"
+        : this.state.weather?.type === "lightning"
+        ? "⚡"
+        : "";
+    const demonTag = this.state.demonActive ? " • 😈 โหมดจอมมาร" : "";
+    document.getElementById("hud-stage-title").textContent = `${wIcon ? wIcon + " " : ""}${this.state.background?.name || `ด่าน ${this.state.stage}`}${demonTag}`;
+    document.getElementById("hud-wave-title").textContent = `WAVE ${this.state.wave} / ${this.state.maxWaves} • ศัตรู ${aliveEnemies.length}`;
+
+    const boss = aliveEnemies.find((e) => e.tier === "boss" || e.tier === "miniboss");
+    const bossWrap = document.getElementById("hud-boss-bar-wrap");
+    if (boss && bossWrap) {
+      bossWrap.classList.remove("hidden");
+      document.getElementById("hud-boss-name").textContent = `👑 ${boss.name}`;
+      document.getElementById("hud-boss-hp-fill").style.width = `${Math.max(0, (boss.hp / boss.maxHp) * 100)}%`;
+    } else {
+      bossWrap?.classList.add("hidden");
+    }
+
+    const partyEl = document.getElementById("hud-party-roster");
+    if (partyEl) {
+      partyEl.innerHTML = this.state.players
+        .filter((pl) => !pl.isLocal)
+        .map((pl) => `<span class="party-chip">${pl.name}: ${Math.round(pl.hp)}</span>`)
+        .join("");
+    }
+  }
+
+  finishBattle(victory) {
+    this.battleActive = false;
+    this.stopStageBgm();
+    if (this.rafId) cancelAnimationFrame(this.rafId);
+
+    if (victory && this.state.score > 0) {
+      submitLeaderboardEntry({
+        name: this.profile.name || "นักสู้",
+        level: this.profile.level,
+        score: this.state.score
+      }).catch(() => {});
+    }
+
+    const modal = document.getElementById("battle-result-modal");
+    if (modal) {
+      document.getElementById("result-title").textContent = victory ? "🏆 STAGE CLEAR!" : "💀 KNOCKOUT!";
+      document.getElementById("result-desc").textContent = victory
+        ? `ผ่านด่าน ${this.state.stage} สำเร็จ! คะแนนรวม ${this.state.score}`
+        : `พ่ายแพ้ในเวฟ ${this.state.wave} ลองอัปคลาสหรือหยิบเก้าอี้โยนช่วยสู้ดูนะ!`;
+      document.getElementById("btn-result-next")?.classList.toggle("hidden", !victory);
+      modal.classList.remove("hidden");
+    }
+  }
+
+  exitBattleToLobby() {
+    this.battleActive = false;
+    this.stopStageBgm();
+    if (this.rafId) cancelAnimationFrame(this.rafId);
+    if (this.isOnlineMatch) this.mp.leaveRoom();
+    document.getElementById("battle-screen")?.classList.add("hidden");
+    document.getElementById("lobby-screen")?.classList.remove("hidden");
+    this.renderLobby();
+    this.refreshLeaderboard();
+  }
+
+  startStageBgm(bg) {
+    this.stopStageBgm();
+    if (!this.soundEnabled) return;
+    if (bg?.sounds?.bgm) {
+      try {
+        this.bgmAudio = new Audio(bg.sounds.bgm);
+        this.bgmAudio.loop = true;
+        this.bgmAudio.volume = 0.35;
+        this.bgmAudio.play().catch(() => {});
+      } catch {
+        // ignore
+      }
+    }
+    if (bg?.sounds?.ambient) {
+      try {
+        this.ambientAudio = new Audio(bg.sounds.ambient);
+        this.ambientAudio.loop = true;
+        this.ambientAudio.volume = 0.3;
+        this.ambientAudio.play().catch(() => {});
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  stopStageBgm() {
+    if (this.bgmAudio) {
+      this.bgmAudio.pause();
+      this.bgmAudio = null;
+    }
+    if (this.ambientAudio) {
+      this.ambientAudio.pause();
+      this.ambientAudio = null;
+    }
+  }
+
+  playSoundUrl(url, fallbackFreq = 440, fallbackDur = 0.08, volume = 0.65) {
+    if (!this.soundEnabled) return;
+    if (url) {
+      try {
+        const audio = new Audio(url);
+        audio.volume = volume;
+        audio.play().catch(() => this.playTone(fallbackFreq, fallbackDur));
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+    this.playTone(fallbackFreq, fallbackDur);
+  }
+
+  playTone(freq = 440, dur = 0.08) {
+    if (!this.soundEnabled) return;
+    try {
+      this.audioCtx = this.audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const osc = this.audioCtx.createOscillator();
+      const gain = this.audioCtx.createGain();
+      osc.frequency.value = freq;
+      gain.gain.value = 0.07;
+      osc.connect(gain);
+      gain.connect(this.audioCtx.destination);
+      osc.start();
+      osc.stop(this.audioCtx.currentTime + dur);
+    } catch {
+      // ignore audio context restrictions
+    }
+  }
+
+  showToast(msg) {
     const el = document.getElementById("toast-banner");
     if (!el) return;
-    el.textContent = message;
+    el.textContent = msg;
     el.classList.remove("hidden");
-    clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => el.classList.add("hidden"), 3000);
+    clearTimeout(this.toastTimer);
+    this.toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
   }
 }
 
 window.addEventListener("DOMContentLoaded", () => {
-  window.__chibiGunbound = new ChibiGunboundApp();
+  new ChibiFighterApp();
 });

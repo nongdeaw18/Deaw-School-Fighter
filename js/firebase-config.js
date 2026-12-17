@@ -138,7 +138,11 @@ export async function dbRead(path) {
 export async function dbWrite(path, value) {
   localSet(path, value);
   if (db) {
-    await set(ref(db, path), value);
+    try {
+      await set(ref(db, path), value);
+    } catch (err) {
+      console.warn(`[Firebase] Write failed for ${path}, kept in local fallback:`, err);
+    }
   }
   return value;
 }
@@ -150,7 +154,11 @@ export async function dbUpdate(path, partial) {
   const existing = localGet(path) || {};
   localSet(path, { ...existing, ...partial });
   if (db) {
-    await update(ref(db, path), partial);
+    try {
+      await update(ref(db, path), partial);
+    } catch (err) {
+      console.warn(`[Firebase] Update failed for ${path}, kept in local fallback:`, err);
+    }
   }
 }
 
@@ -164,7 +172,11 @@ export async function dbDelete(path) {
     // ignore
   }
   if (db) {
-    await remove(ref(db, path));
+    try {
+      await remove(ref(db, path));
+    } catch (err) {
+      console.warn(`[Firebase] Delete failed for ${path}, removed local fallback:`, err);
+    }
   }
 }
 

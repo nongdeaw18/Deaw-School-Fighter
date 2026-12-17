@@ -3,121 +3,118 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Chibi Gunbound — Artillery Battle</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <title>นักสู้โรงเรียนเดียว</title>
+  <link rel="stylesheet" href="./css/style.css" />
 </head>
 <body>
-  <!-- ===================================================================== -->
-  <!-- LANDSCAPE-ONLY ENFORCEMENT OVERLAY (บังคับเล่นแนวนอนเท่านั้น) -->
-  <!-- ===================================================================== -->
-  <div id="landscape-lock-overlay" class="landscape-lock-overlay">
-    <div class="landscape-lock-card">
-      <div class="rotate-phone-icon">📱↻</div>
-      <h2>กรุณาหมุนหน้าจอเป็นแนวนอน</h2>
-      <p>เกม Chibi Gunbound ออกแบบมาสำหรับการเล่นในมุมมองแนวนอน (Landscape) เท่านั้น เพื่อให้เห็นวิถีกระสุนและสนามรบเต็มตา</p>
-      <button id="btn-request-fullscreen" type="button" class="btn btn-gold">
-        ⛶ ขยายเต็มจอ &amp; ล็อกแนวนอน
-      </button>
+  <!-- Dismissible Portrait Guidance Banner (ปิดได้ + ปุ่ม Fullscreen ไม่บล็อกการเล่น) -->
+  <div id="portrait-guide-banner" class="portrait-guide-banner hidden">
+    <div class="portrait-guide-card">
+      <span class="portrait-icon">📱↻</span>
+      <div class="portrait-text">
+        <strong>แนะนำให้หมุนมือถือเป็นแนวนอนเพื่อมุมมองกว้างที่สุด</strong>
+        <small>นักสู้โรงเรียนเดียว เล่นได้เต็มตาในแนวนอน (Landscape)</small>
+      </div>
+      <div class="portrait-actions">
+        <button id="btn-request-fullscreen" type="button" class="btn btn-gold btn-sm">⛶ เต็มจอ</button>
+        <button id="btn-dismiss-portrait" type="button" class="btn btn-outline btn-sm">✕ ปิด</button>
+      </div>
     </div>
   </div>
 
   <div id="toast-banner" class="toast-banner hidden"></div>
 
   <!-- ===================================================================== -->
-  <!-- CLEAN START LOBBY (ไม่มีรายการเลือกด่านรกหน้าแรก — ลุยต่อเนื่องได้เลย!) -->
+  <!-- LOBBY SCREEN -->
   <!-- ===================================================================== -->
   <div id="lobby-screen" class="lobby-screen">
     <header class="top-bar">
       <div class="brand">
-        <span class="brand-icon">🎯</span>
+        <span class="brand-icon">🥊</span>
         <div>
-          <h1>CHIBI GUNBOUND</h1>
-          <small>Artillery Tactical Battle • ร่างจิบิ + หัวคนจริง</small>
+          <h1>นักสู้โรงเรียนเดียว</h1>
+          <small>2.5D Beat-'em-up • ร่างจิบิ + หัวคนจริง</small>
         </div>
       </div>
       <div class="top-bar-actions">
-        <span id="firebase-status-badge" class="badge badge-online">🟢 Firebase Online</span>
-        <a href="dashboard.html" class="btn btn-outline btn-sm">⚙️ Admin Dashboard</a>
+        <span id="firebase-status-badge" class="badge badge-online">🟢 Local / Firebase</span>
+        <button id="btn-lobby-fullscreen" type="button" class="btn btn-outline btn-sm">⛶ เต็มจอ</button>
+        <a href="./dashboard.html" class="btn btn-outline btn-sm">⚙️ Dashboard (6 หมวด)</a>
       </div>
     </header>
 
     <main class="lobby-grid">
-      <!-- Left: Pilot + Layered Chibi Preview + Class Advancement -->
+      <!-- Left: Fighter + Head Studio + 4 Starters / 3 Classes -->
       <section class="card pilot-card">
         <div class="pilot-header">
-          <input id="pilot-name-input" type="text" maxlength="18" placeholder="ชื่อนักบินของคุณ" class="pilot-name-input" />
+          <input id="pilot-name-input" type="text" maxlength="18" placeholder="ใส่ชื่อผู้เล่น (ตรวจสิทธิ์ในฐานข้อมูล)" class="pilot-name-input" />
           <span id="pilot-level-text" class="level-badge">LV.1</span>
         </div>
+        <div id="name-auth-status" class="name-auth-status">⏳ กำลังตรวจสอบชื่อในฐานข้อมูล...</div>
 
         <div class="exp-bar-wrap">
           <div class="exp-bar"><div id="pilot-exp-fill" class="exp-bar-fill"></div></div>
-          <small id="pilot-exp-text">EXP 0 / 150</small>
+          <small id="pilot-exp-text">EXP 0 / 120</small>
         </div>
 
         <div class="preview-stage">
-          <canvas id="lobby-preview-canvas" width="260" height="190"></canvas>
-          <div id="pilot-class-name" class="class-title">Volt Mage Chibi</div>
+          <canvas id="lobby-preview-canvas" width="240" height="170"></canvas>
+          <div id="pilot-class-name" class="class-title">นักเรียนชาย (ม.ต้น)</div>
           <div id="pilot-mobile-stats" class="stats-chips"></div>
         </div>
 
         <div class="pilot-actions">
           <button id="btn-open-head-studio" type="button" class="btn btn-accent">
-            📁 อัปโหลดรูปหน้าตัวละคร
+            📁 อัปโหลดรูปหัวตัวละคร
           </button>
           <button id="btn-promote-class" type="button" class="btn btn-gold hidden">
-            ✨ อัปคลาสยานขั้นสูง!
+            ✨ อัปคลาสขั้นถัดไป!
           </button>
         </div>
 
-        <div class="sub-heading">เลือกพาหนะ / คลาสจิบิ</div>
+        <div class="sub-heading">เลือก 4 ตัวละครเริ่มต้น (อัปได้ 3 คลาส)</div>
         <div id="mobile-selector-list" class="mobile-selector-list"></div>
       </section>
 
-      <!-- Right: Play Modes + Immediate Live Leaderboard -->
+      <!-- Right: Play Modes + Multiplayer (4 Players) + Leaderboard -->
       <section class="card modes-card">
         <nav class="tab-bar">
-          <button type="button" class="tab-btn active" data-lobby-tab="play">🚀 เริ่มเล่นเกม</button>
-          <button type="button" class="tab-btn" data-lobby-tab="multi">🌐 Multiplayer 1v1 / 2v2</button>
+          <button type="button" class="tab-btn active" data-lobby-tab="play">🥊 ลุยด่านเป็นเวฟ</button>
+          <button type="button" class="tab-btn" data-lobby-tab="multi">🌐 ออนไลน์ (สูงสุด 4 คน)</button>
         </nav>
 
-        <!-- Clean Play Panel + Immediate Leaderboard Below Start Button -->
         <div id="panel-play" class="lobby-tab-panel">
-          <!-- Hero Launch Card -->
           <div class="campaign-launch-banner">
             <div class="campaign-info">
-              <span class="campaign-pill" id="campaign-progress-badge">CAMPAIGN • ด่านถัดไป #1</span>
-              <h2 id="campaign-boss-title">พร้อมปะทะบอสและมอนสเตอร์ประจำด่าน!</h2>
-              <p class="muted-msg">🎲 สุ่มฉาก &amp; สภาพภูมิอากาศอัตโนมัติ พร้อมระบบน้ำท่วม/ลาวาหนีตายสูงขึ้นทุกเทิร์น!</p>
+              <span class="campaign-pill" id="campaign-progress-badge">STAGE #1 • เวฟต่อเนื่อง</span>
+              <h2 id="campaign-boss-title">หน้าประตูโรงเรียนเดียว</h2>
+              <p class="muted-msg">เดินต่อสู้เป็นเวฟ ปะทะมินิบอส &amp; บอส หยิบเก้าอี้/โต๊ะโยนใส่กันได้ + เก็บไอเทมดรอป!</p>
             </div>
             <div class="campaign-launch-btns">
+              <select id="demon-mode-select" class="input-field" style="margin-bottom:8px;">
+                <option value="auto">😈 โหมดจอมมาร: สุ่มตามโอกาสด่าน</option>
+                <option value="on">🔥 เปิดโหมดจอมมารตลอด</option>
+                <option value="off">🛡️ ปิดโหมดจอมมาร</option>
+              </select>
               <button id="btn-start-campaign" type="button" class="btn btn-fire-lg">
-                ⚔️ เริ่มเกมลุยด่านทันที
-              </button>
-              <button id="btn-hotseat-1v1" type="button" class="btn btn-outline">
-                🎮 ดวล 1v1 บนจอเดียว (Hotseat)
+                ⚔️ เริ่มลุยด่านทันที
               </button>
             </div>
           </div>
 
-          <!-- Live Leaderboard Shown Directly Below Start Game! -->
           <div class="home-leaderboard-box">
             <div class="home-lb-header">
-              <div class="sub-heading" style="margin:0;">🏆 ทำเนียบผู้เล่นที่เก่งที่สุด (TOP LEADERBOARD)</div>
+              <div class="sub-heading" style="margin:0;">🏆 ทำเนียบนักสู้ (TOP LEADERBOARD)</div>
               <button id="btn-refresh-lb" type="button" class="btn btn-outline btn-sm">🔄 อัปเดต</button>
             </div>
             <div id="leaderboard-list" class="leaderboard-list"></div>
           </div>
         </div>
 
-        <!-- Multiplayer Panel -->
         <div id="panel-multi" class="lobby-tab-panel hidden">
           <div class="mp-online-controls">
             <div class="mp-row">
-              <select id="mp-mode-select" class="input-field">
-                <option value="1v1">โหมด 1v1 (2 ผู้เล่น)</option>
-                <option value="2v2">โหมด 2v2 (4 ผู้เล่น)</option>
-              </select>
-              <button id="btn-create-room" type="button" class="btn btn-accent">สร้างห้องออนไลน์</button>
+              <button id="btn-create-room" type="button" class="btn btn-accent">สร้างห้อง (สูงสุด 4 คน)</button>
             </div>
             <div class="mp-row">
               <input id="join-room-code" type="text" maxlength="6" placeholder="ใส่รหัสห้อง เช่น A7K2P" class="input-field" />
@@ -127,18 +124,18 @@
 
           <div id="room-waiting-box" class="room-waiting-box hidden">
             <div class="room-waiting-header">
-              <span>รหัสห้อง: <strong id="waiting-room-code">-----</strong></span>
+              <span>รหัสห้อง: <strong id="waiting-room-code">-----</strong> (สูงสุด 4 คน)</span>
               <button id="btn-room-leave" type="button" class="btn btn-danger btn-sm">ออกจากห้อง</button>
             </div>
             <div id="waiting-room-players" class="waiting-players"></div>
-            <button id="btn-room-start" type="button" class="btn btn-gold">🚀 เริ่มการดวล!</button>
+            <button id="btn-room-start" type="button" class="btn btn-gold">🚀 เริ่มลุยเวฟพร้อมกัน!</button>
           </div>
 
           <div class="sub-heading">
-            ห้องออนไลน์ที่เปิดอยู่ (<span id="online-room-count">0</span> / 20 ห้อง • ลบห้องอัตโนมัติใน 10 นาที)
+            ห้องออนไลน์ที่เปิดอยู่ (<span id="online-room-count">0</span> / 20 ห้อง)
           </div>
           <div id="online-rooms-list" class="online-rooms-list">
-            <div class="muted-msg">ยังไม่มีห้องออนไลน์ กด "สร้างห้องออนไลน์" เพื่อเปิดห้องใหม่ได้เลย!</div>
+            <div class="muted-msg">ยังไม่มีห้องออนไลน์ กด "สร้างห้อง" เพื่อเปิดห้องใหม่ได้เลย!</div>
           </div>
         </div>
       </section>
@@ -146,151 +143,80 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- BATTLE SCREEN — TACTICAL FULL-BLEED HUD (ตรงตามภาพต้นแบบ) -->
+  <!-- BATTLE SCREEN (LANDSCAPE FULL-BLEED 2.5D BEAT-'EM-UP HUD) -->
   <!-- ===================================================================== -->
   <div id="battle-screen" class="battle-screen hidden">
-    <!-- Full-screen Canvas World -->
     <canvas id="game-canvas"></canvas>
 
-    <!-- TOP FLOATING HUD (เหลือเฉพาะการ์ด HP ซ้าย-ขวา เปิดท้องฟ้าตรงกลางโล่ง 100%!) -->
+    <!-- TOP FLOATING HUD -->
     <div class="hud-top-overlay">
-      <!-- Top-Left: TEAM ALPHA Card (พร้อม Live Canvas Portrait แสดงหัวโน/หัวปูด/ตาเข/ตาบวม!) -->
+      <!-- Player Status Card -->
       <div class="team-hud-card team-alpha-card">
         <div class="team-avatar-box alpha-border">
           <canvas id="hud-alpha-portrait" width="96" height="96"></canvas>
         </div>
         <div class="team-card-body">
           <div class="team-card-row">
-            <span class="team-name-label alpha-text">TEAM ALPHA</span>
-            <strong id="hud-alpha-hp-text" class="team-hp-numbers">1000 / 1000</strong>
+            <span id="hud-player-name" class="team-name-label alpha-text">นักสู้</span>
+            <strong id="hud-alpha-hp-text" class="team-hp-numbers">420 / 420</strong>
           </div>
           <div class="team-hp-bar">
             <div id="hud-alpha-hp-fill" class="team-hp-fill alpha-fill"></div>
           </div>
-          <div id="hud-alpha-roster" class="team-roster-line">• Commander (1000)</div>
+          <div class="team-sp-bar">
+            <div id="hud-sp-fill" class="team-sp-fill"></div>
+          </div>
+          <div id="hud-player-class" class="team-roster-line">LV.1 • คลาส 1 • SP 100</div>
         </div>
       </div>
 
-      <!-- Top-Right: TEAM BETA Card + Quick Icon Buttons -->
-      <div class="top-right-group">
-        <div class="team-hud-card team-beta-card">
-          <div class="team-card-body text-right">
-            <div class="team-card-row">
-              <strong id="hud-beta-hp-text" class="team-hp-numbers">1000 / 1000</strong>
-              <span class="team-name-label beta-text">TEAM BETA</span>
-            </div>
-            <div class="team-hp-bar">
-              <div id="hud-beta-hp-fill" class="team-hp-fill beta-fill"></div>
-            </div>
-            <div id="hud-beta-roster" class="team-roster-line">• CyberBot (1000)</div>
-          </div>
-          <div class="team-avatar-box beta-border">
-            <canvas id="hud-beta-portrait" width="96" height="96"></canvas>
-          </div>
+      <!-- Center Wave / Stage / Boss Card -->
+      <div class="wave-hud-card">
+        <div id="hud-stage-title" class="wave-stage-name">ด่าน 1: หน้าประตูโรงเรียนเดียว</div>
+        <div id="hud-wave-title" class="wave-counter">WAVE 1 / 3 • ศัตรู 0</div>
+        <div id="hud-boss-bar-wrap" class="boss-hp-wrap hidden">
+          <div class="boss-hp-label" id="hud-boss-name">👑 BOSS</div>
+          <div class="boss-hp-track"><div id="hud-boss-hp-fill" class="boss-hp-fill"></div></div>
         </div>
+      </div>
 
+      <!-- Top-Right Quick Controls -->
+      <div class="top-right-group">
+        <div id="hud-party-roster" class="party-mini-list"></div>
         <div class="quick-icon-bar">
           <button id="btn-toggle-sound" type="button" class="icon-sq-btn" title="เปิด/ปิดเสียง">🔊</button>
           <button id="btn-fullscreen-hud" type="button" class="icon-sq-btn" title="สลับเต็มจอ">⛶</button>
-          <button id="btn-exit-battle" type="button" class="top-exit-btn" title="ออกจากสนามรบ">✕ ออก</button>
+          <button id="btn-exit-battle" type="button" class="top-exit-btn" title="ออกจากด่าน">✕ ออก</button>
         </div>
       </div>
     </div>
 
-    <!-- BOTTOM FLOATING HUD (ซ้าย: จอยเดิน/เล็ง | กลางล่าง: บอกเทิร์น & แรงลม | ขวา: อาวุธ & ปุ่ม FIRE %) -->
+    <!-- BOTTOM FLOATING HUD (ซ้าย: Virtual Joystick | ขวา: โจมตี / กระโดด / หยิบโยน / สกิล) -->
     <div class="hud-bottom-overlay">
-      <!-- Bottom-Left: Fuel + Angle + Virtual Radar Joystick -->
       <div class="left-joy-card">
-        <div class="joy-stats-col">
-          <div class="fuel-row">
-            <span class="fuel-ico">⛽</span>
-            <div class="fuel-track">
-              <div id="hud-fuel-fill" class="fuel-fill"></div>
-            </div>
-          </div>
-          <div class="angle-box">
-            <span>มุม</span>
-            <strong id="hud-angle-val">45°</strong>
-          </div>
-          <button id="btn-use-cleanse" type="button" class="joy-cleanse-pill hidden">
-            ✨ ล้างสถานะ
-          </button>
-          <div id="joy-mode-badge" class="joy-mode-pill">🕹️ เดิน+เล็ง</div>
-        </div>
-
-        <!-- Circular Analog Radar Joystick -->
         <div id="virtual-joystick" class="radar-joystick">
           <div class="radar-ring r1"></div>
           <div class="radar-ring r2"></div>
-          <div class="radar-cross-h"></div>
-          <div class="radar-cross-v"></div>
-          <div id="joystick-knob" class="joystick-knob">🎯</div>
+          <div id="joystick-knob" class="joystick-knob">🕹️</div>
         </div>
+        <div class="joy-hint">เดิน • ดันขึ้น/เฉียงบนเพื่อกระโดด</div>
       </div>
 
-      <!-- Bottom-Center: Turn + Wind + Timer + Random Environment/Hazard Info -->
-      <div class="center-turn-card bottom-turn-card">
-        <div id="hud-turn-title" class="turn-headline">เทิร์น #1: Commander (ALPHA)</div>
-        <div class="wind-timer-row">
-          <span class="wind-label">WIND</span>
-          <span id="hud-wind-arrow" class="wind-dir-icon">➜</span>
-          <strong id="hud-wind-text" class="wind-val">4</strong>
-          <span class="sep-dot"></span>
-          <span class="timer-icon">⏱</span>
-          <strong id="hud-timer-text" class="timer-val">20</strong>
-        </div>
-        <div id="hud-env-pill" class="env-banner-pill">
-          🌙 ซากวิหารจันทรุปราคาสีเลือด • แรงโน้มถ่วงหนัก +25%
-        </div>
-      </div>
-
-      <!-- Bottom-Right: 3x2 Tactical Weapon/Skill Grid + Dynamic Color/Percent FIRE Button -->
-      <div class="right-arsenal-card">
-        <div class="weapon-grid">
-          <button type="button" class="weapon-slot active" data-weapon-slot="1" id="wslot-1">
-            <span class="w-ammo">∞</span>
-            <span class="w-icon">💣</span>
-            <span class="w-name">Cannon</span>
-          </button>
-          <button type="button" class="weapon-slot" data-weapon-slot="2" id="wslot-2">
-            <span class="w-ammo" id="wammo-2">3</span>
-            <span class="w-icon">🚀</span>
-            <span class="w-name">Cluster</span>
-          </button>
-          <button type="button" class="weapon-slot" data-weapon-slot="3" id="wslot-3">
-            <span class="w-ammo" id="wammo-3">3</span>
-            <span class="w-icon">⚡</span>
-            <span class="w-name">Laser</span>
-          </button>
-          <button type="button" class="weapon-slot" data-weapon-slot="4" id="wslot-4">
-            <span class="w-ammo" id="wammo-4">2</span>
-            <span class="w-icon" id="wicon-4">🕸️</span>
-            <span class="w-name" id="wname-4">Net</span>
-          </button>
-          <button type="button" class="weapon-slot" data-weapon-slot="5" id="wslot-5">
-            <span class="w-ammo" id="wammo-5">0%</span>
-            <span class="w-icon">☢️</span>
-            <span class="w-name">Mega</span>
-          </button>
-          <button type="button" class="weapon-slot" data-weapon-slot="6" id="wslot-6">
-            <span class="w-ammo" id="wammo-6">1</span>
-            <span class="w-icon">☄️</span>
-            <span class="w-name">Barrage</span>
-          </button>
-        </div>
-
-        <button id="btn-fire-charge" type="button" class="round-fire-btn" data-power-tier="idle">
-          <div class="fire-inner">
-            <span id="fire-btn-main" class="fire-main">FIRE</span>
-            <small id="fire-btn-sub" class="fire-sub">กดค้างชาร์จ</small>
-          </div>
+      <div class="right-action-pad">
+        <button id="btn-act-skill" type="button" class="action-circle-btn btn-skill">
+          <span>⚡</span>
+          <small id="lbl-skill-btn">สกิล</small>
+        </button>
+        <button id="btn-act-attack" type="button" class="action-circle-btn btn-attack">
+          <span>👊</span>
+          <small id="lbl-attack-btn">โจมตี/จับ</small>
         </button>
       </div>
     </div>
   </div>
 
   <!-- ===================================================================== -->
-  <!-- SINGLE HEAD UPLOAD MODAL (เฉพาะอัปโหลดรูปหัวเดียว ตัดคลังหัวออกให้ใช้งานง่ายสุด!) -->
+  <!-- HEAD STUDIO MODAL (คง ID เดิมสำหรับ js/head-studio.js) -->
   <!-- ===================================================================== -->
   <div id="head-studio-modal" class="modal-backdrop hidden">
     <div class="modal-card studio-modal-single">
@@ -299,7 +225,7 @@
         <button id="btn-close-studio" type="button" class="btn btn-outline btn-sm">✕ ปิด</button>
       </div>
 
-      <div id="studio-status" class="studio-status">เลือกรูปใบหน้าของคุณ เพื่อตัดพื้นหลังและใช้เป็นหัวตัวละคร</div>
+      <div id="studio-status" class="studio-status">เลือกรูปใบหน้าของคุณ เพื่อใช้เป็นหัวตัวละครจิบิ</div>
 
       <div class="studio-single-col">
         <label class="btn btn-primary file-label" style="width:100%;">
@@ -321,11 +247,9 @@
           <button type="button" class="tool-btn active" data-studio-tool="erase">🧽 ยางลบ</button>
           <button type="button" class="tool-btn" data-studio-tool="restore">🖌️ กู้คืน</button>
           <button type="button" class="tool-btn" data-studio-tool="move">✋ เลื่อน/ซูม</button>
-          <button id="btn-studio-undo" type="button" class="tool-btn">↩ ย้อนกลับ</button>
         </div>
 
         <div class="studio-sliders">
-          <label>ซูมรูป: <input id="studio-zoom" type="range" min="0.4" max="2.5" step="0.02" value="1" /></label>
           <label>ขนาดแปรง (<span id="studio-brush-val">22px</span>): <input id="studio-brush" type="range" min="6" max="54" value="22" /></label>
         </div>
 
@@ -341,7 +265,7 @@
   <!-- ===================================================================== -->
   <div id="battle-result-modal" class="modal-backdrop hidden">
     <div class="modal-card result-modal">
-      <h2 id="result-title">🏆 VICTORY!</h2>
+      <h2 id="result-title">🏆 STAGE CLEAR!</h2>
       <p id="result-desc"></p>
       <div class="result-actions">
         <button id="btn-result-next" type="button" class="btn btn-gold">ลุยด่านถัดไป ▶</button>
@@ -350,6 +274,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/game.js"></script>
+  <script type="module" src="./js/game.js"></script>
 </body>
 </html>

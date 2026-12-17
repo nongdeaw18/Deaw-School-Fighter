@@ -1,604 +1,821 @@
 /**
- * Admin Dashboard Controller (dashboard.html)
- * - ป้องกันสิทธิ์การแก้ไขด้วย Firebase Authentication (Email/Password)
- * - จัดการ game_data/players และ game_data/monsters (normal / miniboss / boss & stage)
- * - กำหนดค่าสถานะ Gunbound, พลังพิเศษ 5 รูปแบบ, สายอัปคลาส และปรับตำแหน่งหัว (headTransform) แบบ Live Preview
+ * Chibi Fighter Admin Dashboard (ครบ 6 หมวด)
+ * -----------------------------------------
+ * 1. players     (ตัวละคร 4 แบบ / 3 คลาส + allowedNames + headTransform)
+ * 2. effects     (เอฟเฟกต์ต่อสู้)
+ * 3. monsters    (มอนสเตอร์ / มินิบอส / บอส)
+ * 4. items       (ไอเทมดรอป)
+ * 5. backgrounds (พื้นหลัง / ด่าน)
+ * 6. props       (สิ่งของในฉาก: ทำลายได้ / กระโดดข้ามได้ / หยิบโยนได้)
  */
 
-import {
-  isFirebaseConfigured,
-  dbWrite,
-  uploadAssetFile
-} from "./firebase-config.js";
-import {
-  DEFAULT_GAME_SETTINGS,
-  loadGameCatalog,
-  loadGameSettings,
-  saveGameSettings,
-  mergeGameSettings,
-  seedDefaultCatalog,
-  createChibiBodyDataUrl,
-  createDefaultHeadDataUrl
-} from "./game-data.js";
-import { drawLayeredChibi } from "./renderer.js";
-import { loadActiveReactionHeads } from "./head-studio.js";
+import { dbDelete, dbWrite, uploadAssetFile } from "./firebase-config.js";
+import { loadGameCatalog, seedDefaultCatalog } from "./game-data.js";
+import { drawLayeredChibi, getCachedImage, preloadImage } from "./renderer.js";
 
-const ADMIN_PASSCODE = "12345";
-const SESSION_UNLOCK_KEY = "chibi_gunbound_admin_unlocked";
+const ADMIN_PASS = "12345";
+const SESSION_KEY = "chibi_fighter_admin_ok";
+
+const ACTION_STATES = [
+  { key: "idle", label: "🧍 ยืนเฉยๆ (Idle)" },
+  { key: "walk", label: "🚶 เดิน (Walk)" },
+  { key: "run", label: "🏃 วิ่ง (Run)" },
+  { key: "jump", label: "⬆️ กระโดด (Jump)" },
+  { key: "attack", label: "👊 โจมตี (Attack)" },
+  { key: "skill", label: "⚡ ปล่อยสกิล (Skill)" },
+  { key: "hurt", label: "💥 รับดาเมจ (Hurt)" }
+];
+
+const CATEGORY_CONFIG = {
+  players: {
+    label: "ตัวละคร",
+    path: "game_data/players",
+    imageField: "bodyUrl",
+    defaults: () => ({
+      id: "new_char_" + Date.now().toString().slice(-4),
+      archetype: "boy",
+      name: "ตัวละครใหม่",
+      classTier: 1,
+      unlockLevel: 1,
+      promoteLevel: 3,
+      nextClassId: "",
+      hp: 420,
+      atk: 26,
+      speed: 235,
+      jumpPower: 480,
+      attackRange: 72,
+      skillType: "dash_strike",
+      skillName: "พุ่งศอกโรงเรียนเดียว",
+      allowedNames: ["*"],
+      bodyUrl: "",
+      headTransform: { offsetX: 0, offsetY: -34, scale: 0.94, rotation: 0 }
+    })
+  },
+  effects: {
+    label: "เอฟเฟกต์",
+    path: "game_data/effects",
+    imageField: "spriteUrl",
+    defaults: () => ({
+      id: "fx_" + Date.now().toString().slice(-4),
+      name: "เอฟเฟกต์ใหม่",
+      type: "hit",
+      layer: "front",
+      color: "#fde047",
+      scale: 1.0,
+      durationMs: 300,
+      spriteUrl: ""
+    })
+  },
+  monsters: {
+    label: "มอนสเตอร์ / บอส",
+    path: "game_data/monsters",
+    imageField: "bodyUrl",
+    defaults: () => ({
+      id: "mob_" + Date.now().toString().slice(-4),
+      name: "มอนสเตอร์ใหม่",
+      tier: "normal",
+      stage: 1,
+      hp: 150,
+      atk: 16,
+      speed: 125,
+      expReward: 40,
+      bodyUrl: "",
+      headUrl: "",
+      headTransform: { offsetX: 0, offsetY: -34, scale: 0.92, rotation: 0 }
+    })
+  },
+  items: {
+    label: "ไอเทมดรอป",
+    path: "game_data/items",
+    imageField: "spriteUrl",
+    defaults: () => ({
+      id: "item_" + Date.now().toString().slice(-4),
+      name: "ไอเทมใหม่",
+      type: "heal",
+      value: 100,
+      durationMs: 0,
+      icon: "🍱",
+      color: "#22c55e",
+      spriteUrl: ""
+    })
+  },
+  backgrounds: {
+    label: "พื้นหลัง / ด่าน",
+    path: "game_data/backgrounds",
+    imageField: "bgUrl",
+    defaults: () => ({
+      id: "bg_" + Date.now().toString().slice(-4),
+      name: "ด่านโรงเรียนใหม่",
+      stage: 1,
+      waveCount: 3,
+      minibossId: "miniboss_senior",
+      bossId: "boss_discipline",
+      skyTop: "#1e3a8a",
+      skyBottom: "#60a5fa",
+      wallColor: "#334155",
+      floorColor: "#475569",
+      accentColor: "#facc15",
+      bgUrl: ""
+    })
+  },
+  props: {
+    label: "สิ่งของในฉาก",
+    path: "game_data/props",
+    imageField: "spriteUrl",
+    defaults: () => ({
+      id: "prop_" + Date.now().toString().slice(-4),
+      name: "เก้าอี้ใหม่",
+      destructible: true,
+      jumpable: true,
+      throwable: true,
+      hp: 60,
+      throwDamage: 75,
+      width: 44,
+      height: 44,
+      icon: "🪑",
+      color: "#d97706",
+      spriteUrl: ""
+    })
+  },
+  demons: {
+    label: "กับดักจอมมาร",
+    path: "game_data/demons",
+    imageField: "spriteUrl",
+    defaults: () => ({
+      id: "demon_" + Date.now().toString().slice(-4),
+      name: "กับดักจอมมารใหม่",
+      effectType: "fire",
+      power: 35,
+      durationMs: 2500,
+      intervalMs: 4500,
+      spawnMode: "random",
+      enabled: true,
+      offsetX: 0,
+      offsetY: 0,
+      scale: 1,
+      spriteUrl: ""
+    })
+  }
+};
 
 class DashboardApp {
   constructor() {
-    this.tab = "players"; // 'players' | 'monsters' | 'settings'
-    this.catalog = { players: {}, monsters: {} };
-    this.settings = mergeGameSettings(null);
+    this.catalog = null;
+    this.activeCat = "players";
     this.selectedId = null;
-    this.sampleHeadUrl = loadActiveReactionHeads().urls.idle || createDefaultHeadDataUrl();
-
-    this.previewCanvas = document.getElementById("dash-preview-canvas");
-    this.previewCtx = this.previewCanvas?.getContext("2d") || null;
-    this.time = 0;
-
-    this.initAuth();
-    this.bindEvents();
-    requestAnimationFrame((ts) => this.previewLoop(ts));
+    this.draft = null;
+    this.previewState = "idle";
+    this.previewRaf = null;
+    this.init();
   }
 
-  showToast(msg) {
-    const el = document.getElementById("dash-toast");
-    if (!el) return;
-    el.textContent = msg;
-    el.classList.remove("hidden");
-    clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => el.classList.add("hidden"), 3000);
+  init() {
+    const authed = sessionStorage.getItem(SESSION_KEY) === "1";
+    if (authed) {
+      this.enterApp();
+    }
+
+    document.getElementById("login-form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const pass = document.getElementById("login-password")?.value || "";
+      if (pass === ADMIN_PASS) {
+        sessionStorage.setItem(SESSION_KEY, "1");
+        this.enterApp();
+      } else {
+        this.toast("รหัสผ่านไม่ถูกต้อง (ค่าเริ่มต้น: 12345)");
+      }
+    });
+
+    document.getElementById("btn-logout")?.addEventListener("click", () => {
+      sessionStorage.removeItem(SESSION_KEY);
+      location.reload();
+    });
+
+    document.getElementById("btn-seed-default")?.addEventListener("click", async () => {
+      this.catalog = await seedDefaultCatalog();
+      this.selectFirstInCategory();
+      this.toast("Seed ข้อมูลครบ 6 หมวดเรียบร้อย!");
+    });
+
+    document.querySelectorAll(".dash-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.activeCat = btn.dataset.cat;
+        document.querySelectorAll(".dash-tab").forEach((b) => b.classList.toggle("active", b === btn));
+        this.selectFirstInCategory();
+      });
+    });
+
+    document.getElementById("btn-new-entity")?.addEventListener("click", () => {
+      const def = CATEGORY_CONFIG[this.activeCat].defaults();
+      this.selectedId = def.id;
+      this.draft = def;
+      this.renderList();
+      this.renderForm();
+      this.renderPreview();
+    });
+
+    document.getElementById("btn-save-entity")?.addEventListener("click", () => this.saveCurrent());
+    document.getElementById("btn-delete-entity")?.addEventListener("click", () => this.deleteCurrent());
+
+    document.getElementById("f-upload-image")?.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file || !this.draft) return;
+      const url = await uploadAssetFile(file, this.activeCat);
+      const imgField = CATEGORY_CONFIG[this.activeCat].imageField;
+      this.draft[imgField] = url;
+      if (this.activeCat === "players" || this.activeCat === "monsters") {
+        this.draft.sprites = this.draft.sprites || {};
+        this.draft.sprites[this.previewState] = url;
+        if (this.previewState === "idle") this.draft.bodyUrl = url;
+      }
+      await preloadImage(url);
+      this.renderForm();
+      this.renderPreview();
+      this.toast("อัปโหลดรูปภาพเรียบร้อย!");
+      e.target.value = "";
+    });
+
+    document.querySelectorAll("[data-pstate]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.previewState = btn.dataset.pstate;
+        document.querySelectorAll("[data-pstate]").forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
   }
 
-  initAuth() {
-    if (sessionStorage.getItem(SESSION_UNLOCK_KEY) === "1") {
-      this.unlockDashboard(
-        isFirebaseConfigured ? "🟢 Admin Mode (เชื่อมต่อ Firebase Online)" : "🟡 Admin Mode (Local)"
-      );
+  async enterApp() {
+    document.getElementById("auth-gate")?.classList.add("hidden");
+    document.getElementById("dashboard-app")?.classList.remove("hidden");
+    this.catalog = await loadGameCatalog();
+    this.selectFirstInCategory();
+    if (!this.previewRaf) {
+      const tick = () => {
+        this.renderPreview();
+        this.previewRaf = requestAnimationFrame(tick);
+      };
+      this.previewRaf = requestAnimationFrame(tick);
     }
   }
 
-  async unlockDashboard(userLabel) {
-    document.getElementById("auth-gate")?.classList.add("hidden");
-    document.getElementById("dashboard-app")?.classList.remove("hidden");
-    const lbl = document.getElementById("dash-user-label");
-    if (lbl) lbl.textContent = userLabel;
-
-    this.catalog = await loadGameCatalog();
-    this.settings = await loadGameSettings();
-    this.fillSettingsForm(this.settings);
+  selectFirstInCategory() {
+    const map = this.catalog?.[this.activeCat] || {};
+    const keys = Object.keys(map);
+    this.selectedId = keys[0] || null;
+    this.draft = this.selectedId ? structuredClone(map[this.selectedId]) : CATEGORY_CONFIG[this.activeCat].defaults();
     this.renderList();
-    this.selectFirstInCurrentTab();
+    this.renderForm();
+    this.renderPreview();
   }
 
-  bindEvents() {
-    // Password-Only Login (12345)
-    document.getElementById("login-form")?.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const pass = (document.getElementById("login-password")?.value || "").trim();
-      if (pass === ADMIN_PASSCODE) {
-        sessionStorage.setItem(SESSION_UNLOCK_KEY, "1");
-        document.getElementById("login-password").value = "";
-        this.unlockDashboard(
-          isFirebaseConfigured ? "🟢 Admin Mode (เชื่อมต่อ Firebase Online)" : "🟡 Admin Mode (Local)"
-        );
-        this.showToast("เข้าสู่ระบบแอดมินสำเร็จ!");
-      } else {
-        this.showToast("❌ รหัสผ่านไม่ถูกต้อง!");
-      }
-    });
+  renderList() {
+    const listEl = document.getElementById("entity-list");
+    if (!listEl) return;
+    const map = this.catalog?.[this.activeCat] || {};
+    const items = Object.values(map);
+    listEl.innerHTML = items
+      .map(
+        (item) => `
+      <button type="button" class="entity-item ${item.id === this.selectedId ? "active" : ""}" data-id="${item.id}">
+        <span>${item.icon || ""} ${item.name || item.id}</span>
+        <small>${item.id}</small>
+      </button>`
+      )
+      .join("");
 
-    // Logout
-    document.getElementById("btn-logout")?.addEventListener("click", () => {
-      sessionStorage.removeItem(SESSION_UNLOCK_KEY);
-      document.getElementById("auth-gate")?.classList.remove("hidden");
-      document.getElementById("dashboard-app")?.classList.add("hidden");
-    });
-
-    // Seed Default 40 Stages & Classes
-    document.getElementById("btn-seed-default")?.addEventListener("click", async () => {
-      if (!confirm("ต้องการรีเซ็ต/เติมข้อมูลเริ่มต้น (ยานจิบิ 11 คลาส + 20 มินิบอส + 20 บอส) ลงฐานข้อมูลใช่ไหม?")) return;
-      this.catalog = await seedDefaultCatalog();
-      this.renderList();
-      this.selectFirstInCurrentTab();
-      this.showToast("🌱 Seed ข้อมูลเริ่มต้นครบ 40 ด่านและสายอัปคลาสเรียบร้อย!");
-    });
-
-    // Switch Tabs (Players / Monsters / Settings)
-    document.querySelectorAll("[data-entity-tab]").forEach((btn) => {
+    listEl.querySelectorAll("[data-id]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        this.tab = btn.dataset.entityTab;
-        document.querySelectorAll("[data-entity-tab]").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        const isSettings = this.tab === "settings";
-        document.getElementById("dash-grid-entities")?.classList.toggle("hidden", isSettings);
-        document.getElementById("settings-panel")?.classList.toggle("hidden", !isSettings);
-        if (!isSettings) {
-          document.getElementById("monster-tier-filter")?.classList.toggle("hidden", this.tab !== "monsters");
-          document.getElementById("monster-only-fields")?.classList.toggle("hidden", this.tab !== "monsters");
-          document.getElementById("player-only-fields")?.classList.toggle("hidden", this.tab !== "players");
-          this.renderList();
-          this.selectFirstInCurrentTab();
-        }
+        this.selectedId = btn.dataset.id;
+        this.draft = structuredClone(map[this.selectedId]);
+        this.renderList();
+        this.renderForm();
+        this.renderPreview();
       });
     });
+  }
 
-    document.getElementById("monster-tier-filter")?.addEventListener("change", () => this.renderList());
+  renderForm() {
+    const form = document.getElementById("entity-form");
+    if (!form || !this.draft) return;
+    document.getElementById("editor-heading").textContent = `แก้ไข${CATEGORY_CONFIG[this.activeCat].label}: ${this.draft.name || this.draft.id}`;
 
-    // Create New Entity
-    document.getElementById("btn-new-entity")?.addEventListener("click", () => {
-      const ts = Date.now().toString().slice(-4);
-      if (this.tab === "players") {
-        const id = `mobile_${ts}`;
-        this.fillForm({
-          id,
-          name: "New Chibi Mobile",
-          classTier: 1,
-          unlockLevel: 1,
-          promoteLevel: 3,
-          nextClassId: "",
-          shot2Type: "pierce",
-          hp: 1000,
-          attackPower: 220,
-          blastRadius: 48,
-          moveFuel: 110,
-          chargeShotMultiplier: 1.5,
-          skillType: "shield",
-          skillCooldown: 3,
-          skillDuration: 2,
-          skillValue: 45,
-          bodyUrl: createChibiBodyDataUrl({ primary: "#38bdf8", style: "tank", tier: 1 }),
-          headUrl: "",
-          spriteUrl: "",
-          headTransform: { offsetX: 0, offsetY: -36, scale: 0.92, rotation: 0 }
-        });
-      } else {
-        const id = `boss_custom_${ts}`;
-        this.fillForm({
-          id,
-          name: "New Artillery Boss",
-          tier: "boss",
-          stage: 41,
-          expReward: 250,
-          hp: 1600,
-          attackPower: 260,
-          blastRadius: 56,
-          moveFuel: 100,
-          chargeShotMultiplier: 1.5,
-          skillType: "aoe",
-          skillCooldown: 3,
-          skillDuration: 2,
-          skillValue: 4,
-          bodyUrl: createChibiBodyDataUrl({ primary: "#ef4444", style: "boss", tier: 3 }),
-          headUrl: createDefaultHeadDataUrl({ accessory: "crown" }),
-          spriteUrl: "",
-          headTransform: { offsetX: 0, offsetY: -38, scale: 0.95, rotation: 0 }
-        });
+    const d = this.draft;
+    const field = (label, key, type = "text", opts = {}) => {
+      const val = key.includes(".") ? key.split(".").reduce((o, k) => o?.[k], d) ?? "" : d[key] ?? "";
+      if (type === "checkbox") {
+        return `<label class="checkbox-row"><input type="checkbox" data-key="${key}" ${val ? "checked" : ""} /> ${label}</label>`;
       }
-      this.selectedId = null;
-      document.getElementById("editor-heading").textContent = "✨ สร้างรายการใหม่";
-    });
-
-    // Save Entity to Firebase RTDB / Local
-    document.getElementById("btn-save-entity")?.addEventListener("click", () => this.saveCurrentEntity());
-
-    // Delete Entity
-    document.getElementById("btn-delete-entity")?.addEventListener("click", () => this.deleteCurrentEntity());
-
-    // HeadTransform live sliders
-    ["f-ht-ox", "f-ht-oy", "f-ht-sc", "f-ht-rot"].forEach((id) => {
-      document.getElementById(id)?.addEventListener("input", () => this.updateSliderLabels());
-    });
-
-    // File uploads to Firebase Storage
-    const bindUpload = (inputId, targetFieldId, folder) => {
-      document.getElementById(inputId)?.addEventListener("change", async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        this.showToast("กำลังอัปโหลดภาพ...");
-        try {
-          const url = await uploadAssetFile(file, folder);
-          document.getElementById(targetFieldId).value = url;
-          this.showToast("อัปโหลดภาพสำเร็จ!");
-        } catch (err) {
-          this.showToast("อัปโหลดไม่สำเร็จ: " + err.message);
-        }
-        e.target.value = "";
-      });
+      if (type === "select") {
+        const options = (opts.options || [])
+          .map((o) => {
+            const ov = typeof o === "object" ? o.value : o;
+            const ol = typeof o === "object" ? o.label : o;
+            return `<option value="${ov}" ${String(val) === String(ov) ? "selected" : ""}>${ol}</option>`;
+          })
+          .join("");
+        return `<label>${label}<select data-key="${key}">${options}</select></label>`;
+      }
+      if (type === "range") {
+        const numVal = val === "" || val === undefined ? (opts.defaultVal ?? 0) : Number(val);
+        return `<label>${'<div class="range-label-row">'}<span>${label}</span><span class="range-val" data-range-val="${key}">${numVal}</span></div><input type="range" data-key="${key}" min="${opts.min ?? -100}" max="${opts.max ?? 100}" step="${opts.step ?? 1}" value="${numVal}" /></label>`;
+      }
+      const cls = opts.full ? "full-col" : "";
+      const displayVal = Array.isArray(val) ? val.join(", ") : val;
+      return `<label class="${cls}">${label}<input type="${type}" data-key="${key}" value="${String(displayVal).replace(/"/g, "&quot;")}" ${opts.step ? `step="${opts.step}"` : ""} /></label>`;
     };
-    bindUpload("upload-body", "f-bodyUrl", "bodies");
-    bindUpload("upload-head", "f-headUrl", "heads");
-    bindUpload("upload-sprite", "f-spriteUrl", "sprites");
-    bindUpload("upload-char-sound", "f-customShootSoundUrl", "sounds");
-    bindUpload("upload-char-bullet", "f-customBulletUrl", "bullets");
 
-    // Generic upload buttons inside Settings tab
-    document.querySelectorAll("[data-upload-target]").forEach((inputEl) => {
-      inputEl.addEventListener("change", async (e) => {
+    const spawnFields = () =>
+      field("รูปแบบการ Spawn", "spawnMode", "select", {
+        options: [
+          { value: "random", label: "🎲 สุ่ม (Random)" },
+          { value: "fixed", label: "📌 กำหนดจำนวน (Fixed)" }
+        ]
+      }) +
+      field("จำนวนที่ Spawn", "spawnCount", "range", { min: 0, max: 12, step: 1, defaultVal: 1 });
+
+    const effectOptions = [
+      { value: "", label: "-- ค่าเริ่มต้น --" },
+      ...Object.values(this.catalog?.effects || {}).map((ef) => ({
+        value: ef.id,
+        label: `✨ ${ef.name || ef.id}`
+      }))
+    ];
+
+    const skillEffectFields = () =>
+      field("Effect ท่าโจมตีปกติ", "attackEffectId", "select", { options: effectOptions }) +
+      field("Effect ท่าปล่อยพลัง/สกิล", "skillEffectId", "select", { options: effectOptions }) +
+      field("ปล่อยพลังพุ่งระยะไกล (Projectile)", "skillProjectile", "checkbox") +
+      field("พลังโจมตีสกิล (Skill Damage)", "skillDamage", "range", { min: 10, max: 250, step: 5, defaultVal: 55 }) +
+      field("ระยะสกิล (Skill Range)", "skillRange", "range", { min: 60, max: 420, step: 10, defaultVal: 140 });
+
+    let html = field("ID (Key)", "id") + field("ชื่อรายการ", "name");
+
+    if (this.activeCat === "players") {
+      html +=
+        field("สายตัวละคร (Archetype)", "archetype", "select", {
+          options: [
+            { value: "boy", label: "นักเรียนชาย (boy)" },
+            { value: "girl", label: "นักเรียนหญิง (girl)" },
+            { value: "queer", label: "สาวสอง (queer)" },
+            { value: "tom", label: "ทอมเท่ (tom)" }
+          ]
+        }) +
+        field("Class Tier (1-3)", "classTier", "number") +
+        field("Unlock Level", "unlockLevel", "number") +
+        field("Promote Level", "promoteLevel", "number") +
+        field("Next Class ID", "nextClassId") +
+        field("HP", "hp", "number") +
+        field("ATK", "atk", "number") +
+        field("Speed", "speed", "number") +
+        field("Jump Power", "jumpPower", "number") +
+        field("Hit Range (ระยะโจมตี)", "attackRange", "range", { min: 40, max: 150, step: 2, defaultVal: 72 }) +
+        field("Skill Type", "skillType", "select", { options: ["dash_strike", "shockwave", "whirlwind", "meteor_slam"] }) +
+        field("Skill Name", "skillName") +
+        skillEffectFields() +
+        field("รายชื่อผู้เล่นที่อนุญาต (คั่นด้วย , หรือ * = ทุกคน)", "allowedNames", "text", { full: true }) +
+        field("Head Offset X", "headTransform.offsetX", "range", { min: -60, max: 60, step: 1, defaultVal: 0 }) +
+        field("Head Offset Y", "headTransform.offsetY", "range", { min: -90, max: 30, step: 1, defaultVal: -34 }) +
+        field("Head Scale", "headTransform.scale", "range", { min: 0.4, max: 2.0, step: 0.02, defaultVal: 0.94 }) +
+        field("Body Scale", "scale", "range", { min: 0.5, max: 2.0, step: 0.05, defaultVal: 1.0 }) +
+        field("Body Image URL (ค่าเริ่มต้น)", "bodyUrl", "text", { full: true }) +
+        this.renderSpriteSlotsHtml(d) +
+        this.renderAudioSlotsHtml(d, [
+          { key: "sounds.attack", label: "👊 เสียงต่อสู้/โจมตี" },
+          { key: "sounds.jump", label: "⬆️ เสียงกระโดด" },
+          { key: "sounds.skill", label: "⚡ เสียงใช้สกิล" },
+          { key: "sounds.hurt", label: "💥 เสียงโดนตี" }
+        ]);
+    } else if (this.activeCat === "monsters") {
+      html +=
+        field("Tier", "tier", "select", { options: ["normal", "miniboss", "boss"] }) +
+        field("Stage", "stage", "number") +
+        field("HP", "hp", "number") +
+        field("ATK", "atk", "number") +
+        field("Speed", "speed", "number") +
+        field("EXP Reward", "expReward", "number") +
+        spawnFields() +
+        skillEffectFields() +
+        field("คูลดาวน์สกิลบอส/มอน (ms)", "skillCooldownMs", "range", { min: 2000, max: 12000, step: 500, defaultVal: 5000 }) +
+        field("Head Offset X", "headTransform.offsetX", "range", { min: -60, max: 60, step: 1, defaultVal: 0 }) +
+        field("Head Offset Y", "headTransform.offsetY", "range", { min: -90, max: 30, step: 1, defaultVal: -34 }) +
+        field("Head Scale", "headTransform.scale", "range", { min: 0.4, max: 2.0, step: 0.02, defaultVal: 0.94 }) +
+        field("Monster Scale", "scale", "range", { min: 0.5, max: 2.2, step: 0.05, defaultVal: 1.0 }) +
+        `<div class="full-col sprite-slot-row" style="align-items:end;">
+          <label style="flex:1;">หัวมอนสเตอร์ (Head URL / คลิป)<input type="text" data-key="headUrl" value="${String(d.headUrl || "").replace(/"/g, "&quot;")}" /></label>
+          <label class="btn btn-outline btn-sm" style="margin-bottom:2px;">📁 อัปโหลดหัว<input type="file" accept="image/*,video/*" id="f-upload-monster-head" hidden /></label>
+        </div>` +
+        field("Body URL (ค่าเริ่มต้น)", "bodyUrl", "text", { full: true }) +
+        this.renderSpriteSlotsHtml(d) +
+        this.renderAudioSlotsHtml(d, [
+          { key: "sounds.attack", label: "👾 เสียงมอนสเตอร์โจมตี" },
+          { key: "sounds.skill", label: "⚡ เสียงปล่อยสกิลมอน/บอส" },
+          { key: "sounds.hurt", label: "💢 เสียงมอนสเตอร์โดนตี" },
+          { key: "sounds.die", label: "💀 เสียงมอนสเตอร์ตาย" }
+        ]);
+    } else if (this.activeCat === "items") {
+      html +=
+        field("Type", "type", "select", { options: ["heal", "atk_boost", "shield", "sp", "speed_boost"] }) +
+        field("Value", "value", "number") +
+        field("Duration (ms)", "durationMs", "number") +
+        field("Icon Emoji", "icon") +
+        field("Color", "color", "color") +
+        spawnFields() +
+        field("Offset X", "offsetX", "range", { min: -80, max: 80, step: 2, defaultVal: 0 }) +
+        field("Offset Y", "offsetY", "range", { min: -80, max: 80, step: 2, defaultVal: 0 }) +
+        field("Scale", "scale", "range", { min: 0.4, max: 2.5, step: 0.05, defaultVal: 1.0 }) +
+        field("Sprite URL (ปกติ)", "spriteUrl", "text", { full: true }) +
+        `<div class="full-col sprite-slot-row" style="align-items:end;">
+          <label style="flex:1;">รูป/คลิปตอนเสียหายหรือแตก (Broken Sprite)<input type="text" data-key="brokenSpriteUrl" value="${String(d.brokenSpriteUrl || "").replace(/"/g, "&quot;")}" /></label>
+          <label class="btn btn-outline btn-sm" style="margin-bottom:2px;">📁 อัปโหลดตอนแตก<input type="file" accept="image/*,video/*" id="f-upload-prop-broken" hidden /></label>
+        </div>` +
+        this.renderAudioSlotsHtml(d, [
+          { key: "sounds.drop", label: "🎁 เสียงตอนไอเทมดรอป" },
+          { key: "sounds.pickup", label: "✨ เสียงตอนเก็บไอเทม" }
+        ]);
+    } else if (this.activeCat === "props") {
+      html +=
+        field("ทำลายได้ (Destructible)", "destructible", "checkbox") +
+        field("กระโดดข้ามได้ (Jumpable)", "jumpable", "checkbox") +
+        field("หยิบโยนได้ (Throwable)", "throwable", "checkbox") +
+        field("HP", "hp", "number") +
+        field("Throw Damage", "throwDamage", "number") +
+        field("Width", "width", "number") +
+        field("Height", "height", "number") +
+        field("Icon Emoji", "icon") +
+        field("Color", "color", "color") +
+        spawnFields() +
+        field("Offset X", "offsetX", "range", { min: -80, max: 80, step: 2, defaultVal: 0 }) +
+        field("Offset Y", "offsetY", "range", { min: -80, max: 80, step: 2, defaultVal: 0 }) +
+        field("Scale", "scale", "range", { min: 0.4, max: 2.5, step: 0.05, defaultVal: 1.0 }) +
+        field("Sprite URL (ปกติ)", "spriteUrl", "text", { full: true }) +
+        `<div class="full-col sprite-slot-row" style="align-items:end;">
+          <label style="flex:1;">รูป/คลิปตอนเสียหายหรือแตก (Broken Sprite)<input type="text" data-key="brokenSpriteUrl" value="${String(d.brokenSpriteUrl || "").replace(/"/g, "&quot;")}" /></label>
+          <label class="btn btn-outline btn-sm" style="margin-bottom:2px;">📁 อัปโหลดตอนแตก<input type="file" accept="image/*,video/*" id="f-upload-prop-broken" hidden /></label>
+        </div>` +
+        this.renderAudioSlotsHtml(d, [
+          { key: "sounds.grab", label: "🪑 เสียงหยิบสิ่งของ" },
+          { key: "sounds.hit", label: "💥 เสียงปา/กระแทกแตก" }
+        ]);
+    } else if (this.activeCat === "backgrounds") {
+      html +=
+        field("Stage", "stage", "number") +
+        field("Wave Count", "waveCount", "number") +
+        field("Miniboss ID", "minibossId") +
+        field("Boss ID", "bossId") +
+        field("สภาวะอากาศ / ฤดูกาล", "weatherType", "select", {
+          options: [
+            { value: "none", label: "☀️ ปกติ" },
+            { value: "snow", label: "❄️ หิมะตก (เดินช้าลง)" },
+            { value: "rain", label: "🌧️ ฝนตก (ลื่น/ช้าลง)" },
+            { value: "wind", label: "💨 ลมแรง (พัดถอย)" },
+            { value: "meteor", label: "☄️ อุกกาบาตตก" },
+            { value: "lightning", label: "⚡ ฟ้าผ่า (Lightning)" },
+            { value: "random", label: "🎲 สุ่มฤดูกาล" }
+          ]
+        }) +
+        field("แรงลมพัดถอย (Wind Force)", "weatherWindForce", "range", { min: -180, max: 180, step: 5, defaultVal: 0 }) +
+        field("ดาเมจสภาวะ (เช่น อุกกาบาต)", "weatherDamage", "range", { min: 0, max: 120, step: 5, defaultVal: 30 }) +
+        field("เดินช้าลง (%)", "weatherSlowPct", "range", { min: 0, max: 60, step: 2, defaultVal: 0 }) +
+        field("เปิดโหมดจอมมารในด่านนี้", "demonEnabled", "checkbox") +
+        field("โอกาสสุ่มจอมมารลง (%)", "demonChance", "range", { min: 0, max: 100, step: 5, defaultVal: 50 }) +
+        field("Sky Top", "skyTop", "color") +
+        field("Sky Bottom", "skyBottom", "color") +
+        field("Floor Color", "floorColor", "color") +
+        field("Offset X", "offsetX", "range", { min: -120, max: 120, step: 2, defaultVal: 0 }) +
+        field("Offset Y", "offsetY", "range", { min: -120, max: 120, step: 2, defaultVal: 0 }) +
+        field("Scale", "scale", "range", { min: 0.5, max: 2.0, step: 0.05, defaultVal: 1.0 }) +
+        field("Background Image/Video URL", "bgUrl", "text", { full: true }) +
+        this.renderAudioSlotsHtml(d, [
+          { key: "sounds.bgm", label: "🎵 เสียงดนตรีประจำด่าน (BGM)" },
+          { key: "sounds.ambient", label: "🌬️ เสียงพื้นหลัง/สภาพอากาศ" }
+        ]);
+    } else if (this.activeCat === "demons") {
+      html +=
+        field("เปิดใช้งาน", "enabled", "checkbox") +
+        field("รูปแบบการสุ่ม", "spawnMode", "select", {
+          options: [
+            { value: "random", label: "🎲 สุ่มปล่อยแกล้ง (Random)" },
+            { value: "fixed", label: "📌 ปล่อยแน่นอน (Fixed)" }
+          ]
+        }) +
+        field("ประเภทการแกล้ง", "effectType", "select", {
+          options: [
+            { value: "fire", label: "🔥 ปล่อยไฟ (Fire)" },
+            { value: "bomb", label: "💣 ปล่อยระเบิด (Bomb)" },
+            { value: "water", label: "🌊 ปล่อยน้ำผลัก (Water)" },
+            { value: "ice_crystal", label: "🧊 น้ำแข็งแท่งผลึก (Ice)" },
+            { value: "debuff_hp", label: "💔 ลดค่า HP" },
+            { value: "debuff_atk", label: "⬇️ ลดค่า Attack" }
+          ]
+        }) +
+        field("ความแรง (Power)", "power", "range", { min: 5, max: 150, step: 5, defaultVal: 35 }) +
+        field("ระยะเวลาผล (ms)", "durationMs", "range", { min: 500, max: 10000, step: 250, defaultVal: 2500 }) +
+        field("ความถี่การปล่อย (ms)", "intervalMs", "range", { min: 1500, max: 15000, step: 500, defaultVal: 4500 }) +
+        field("Offset X", "offsetX", "range", { min: -80, max: 80, step: 2, defaultVal: 0 }) +
+        field("Offset Y", "offsetY", "range", { min: -80, max: 80, step: 2, defaultVal: 0 }) +
+        field("Scale", "scale", "range", { min: 0.4, max: 2.5, step: 0.05, defaultVal: 1.0 }) +
+        field("Sprite / Video URL", "spriteUrl", "text", { full: true }) +
+        this.renderAudioSlotsHtml(d, [
+          { key: "sounds.spawn", label: "😈 เสียงจอมมารปล่อยกับดัก" },
+          { key: "sounds.trigger", label: "💥 เสียงกับดักระเบิด/ทำงาน" }
+        ]);
+    } else if (this.activeCat === "effects") {
+      html +=
+        field("Type", "type", "select", { options: ["hit", "skill", "break", "levelup"] }) +
+        field("ลำดับชั้นการแสดงผล (Layer)", "layer", "select", {
+          options: [
+            { value: "front", label: "⬆️ หน้าตัวละคร / สิ่งของ (Front)" },
+            { value: "back", label: "⬇️ หลังตัวละคร / สิ่งของ (Back)" }
+          ]
+        }) +
+        field("Color", "color", "color") +
+        field("Duration (ms)", "durationMs", "number") +
+        field("Offset X", "offsetX", "range", { min: -80, max: 80, step: 2, defaultVal: 0 }) +
+        field("Offset Y", "offsetY", "range", { min: -80, max: 80, step: 2, defaultVal: 0 }) +
+        field("Scale", "scale", "range", { min: 0.4, max: 2.5, step: 0.05, defaultVal: 1.0 }) +
+        field("Sprite URL (ปกติ)", "spriteUrl", "text", { full: true }) +
+        `<div class="full-col sprite-slot-row" style="align-items:end;">
+          <label style="flex:1;">รูป/คลิปตอนเสียหายหรือแตก (Broken Sprite)<input type="text" data-key="brokenSpriteUrl" value="${String(d.brokenSpriteUrl || "").replace(/"/g, "&quot;")}" /></label>
+          <label class="btn btn-outline btn-sm" style="margin-bottom:2px;">📁 อัปโหลดตอนแตก<input type="file" accept="image/*,video/*" id="f-upload-prop-broken" hidden /></label>
+        </div>` +
+        this.renderAudioSlotsHtml(d, [
+          { key: "sounds.play", label: "🔊 เสียงเอฟเฟกต์" }
+        ]);
+    }
+
+    form.innerHTML = html;
+
+    form.querySelectorAll("[data-key]").forEach((input) => {
+      input.addEventListener("input", () => this.syncFieldToDraft(input));
+      input.addEventListener("change", () => this.syncFieldToDraft(input));
+    });
+
+    document.getElementById("f-upload-monster-head")?.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file || !this.draft) return;
+      const url = await uploadAssetFile(file, "monsters/heads");
+      this.draft.headUrl = url;
+      await preloadImage(url);
+      this.renderForm();
+      this.renderPreview();
+      this.toast("อัปโหลดหัวมอนสเตอร์เรียบร้อย!");
+    });
+
+    document.getElementById("f-upload-prop-broken")?.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file || !this.draft) return;
+      const url = await uploadAssetFile(file, "props/broken");
+      this.draft.brokenSpriteUrl = url;
+      await preloadImage(url);
+      this.renderForm();
+      this.renderPreview();
+      this.toast("อัปโหลดรูปสิ่งของตอนเสียหาย/แตกเรียบร้อย!");
+    });
+
+    form.querySelectorAll("[data-sprite-upload]").forEach((fileInput) => {
+      fileInput.addEventListener("change", async (e) => {
         const file = e.target.files?.[0];
-        if (!file) return;
-        const targetId = inputEl.dataset.uploadTarget;
-        const folder = inputEl.dataset.folder || "assets";
-        this.showToast("กำลังอัปโหลดไฟล์...");
-        try {
-          const url = await uploadAssetFile(file, folder);
-          const field = document.getElementById(targetId);
-          if (field) field.value = url;
-          this.showToast("อัปโหลดไฟล์สำเร็จ!");
-        } catch (err) {
-          this.showToast("อัปโหลดไม่สำเร็จ: " + err.message);
-        }
-        e.target.value = "";
+        const stateKey = fileInput.dataset.spriteUpload;
+        if (!file || !this.draft || !stateKey) return;
+        const url = await uploadAssetFile(file, `${this.activeCat}/${stateKey}`);
+        this.draft.sprites = this.draft.sprites || {};
+        this.draft.sprites[stateKey] = url;
+        if (stateKey === "idle") this.draft.bodyUrl = url;
+        await preloadImage(url);
+        this.previewState = stateKey;
+        document.querySelectorAll("[data-pstate]").forEach((b) => b.classList.toggle("active", b.dataset.pstate === stateKey));
+        this.renderForm();
+        this.toast(`อัปโหลดรูปท่า "${stateKey}" เรียบร้อย!`);
       });
     });
 
-    // Test Audio Buttons
-    document.querySelectorAll("[data-test-audio]").forEach((btn) => {
+    form.querySelectorAll("[data-audio-upload]").forEach((fileInput) => {
+      fileInput.addEventListener("change", async (e) => {
+        const file = e.target.files?.[0];
+        const audioKey = fileInput.dataset.audioUpload;
+        if (!file || !this.draft || !audioKey) return;
+        const url = await uploadAssetFile(file, `audio/${this.activeCat}`);
+        const [parent, child] = audioKey.split(".");
+        this.draft[parent] = this.draft[parent] || {};
+        this.draft[parent][child] = url;
+        this.renderForm();
+        this.toast("อัปโหลดไฟล์เสียงเรียบร้อย!");
+      });
+    });
+
+    form.querySelectorAll("[data-audio-test]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const url = (document.getElementById(btn.dataset.testAudio)?.value || "").trim();
+        const audioKey = btn.dataset.audioTest;
+        const [parent, child] = audioKey.split(".");
+        const url = this.draft?.[parent]?.[child];
         if (!url) {
-          this.showToast("ช่องนี้ยังว่าง (ใช้เสียงสังเคราะห์มาตรฐานของระบบ)");
+          this.toast("ยังไม่มีไฟล์เสียงในช่องนี้");
           return;
         }
         try {
           const audio = new Audio(url);
-          audio.play().catch((err) => this.showToast("เล่นเสียงไม่สำเร็จ: " + err.message));
-        } catch (err) {
-          this.showToast("เล่นเสียงไม่สำเร็จ: " + err.message);
+          audio.volume = 0.7;
+          audio.play().catch(() => this.toast("ไม่สามารถเล่นเสียงได้"));
+        } catch {
+          this.toast("ไม่สามารถเล่นเสียงได้");
         }
       });
     });
-
-    // Settings Range Labels & Save / Reset
-    document.getElementById("s-proj-scale")?.addEventListener("input", () => this.updateSliderLabels());
-    document.getElementById("s-vfx-intensity")?.addEventListener("input", () => this.updateSliderLabels());
-    document.getElementById("btn-save-settings")?.addEventListener("click", () => this.saveSettingsFromForm());
-    document.getElementById("btn-reset-settings")?.addEventListener("click", async () => {
-      if (!confirm("ต้องการรีเซ็ตเสียง กระสุน เอฟเฟกต์ และฉากกลับเป็นค่าเริ่มต้นใช่ไหม?")) return;
-      this.settings = await saveGameSettings(DEFAULT_GAME_SETTINGS);
-      this.fillSettingsForm(this.settings);
-      this.showToast("🔄 รีเซ็ตการตั้งค่ากลับเป็นค่าเริ่มต้นแล้ว!");
-    });
   }
 
-  getCurrentCollection() {
-    return this.tab === "players" ? this.catalog.players : this.catalog.monsters;
+  renderAudioSlotsHtml(d, slots) {
+    const html = slots
+      .map((s) => {
+        const [parent, child] = s.key.split(".");
+        const val = d?.[parent]?.[child] || "";
+        return `
+        <div class="sprite-slot">
+          <span>${s.label}</span>
+          <div class="sprite-slot-row">
+            <input type="text" data-key="${s.key}" value="${String(val).replace(/"/g, "&quot;")}" placeholder="URL เสียง (.mp3/.wav) หรืออัปโหลด" />
+            <label class="btn btn-outline btn-sm" style="padding:4px 8px;" title="อัปโหลดเสียง">
+              🎵
+              <input type="file" accept="audio/*" data-audio-upload="${s.key}" hidden />
+            </label>
+            <button type="button" class="btn btn-outline btn-sm" style="padding:4px 8px;" data-audio-test="${s.key}" title="ทดสอบเสียง">🔊</button>
+          </div>
+        </div>`;
+      })
+      .join("");
+
+    return `
+      <div class="sprite-grid">
+        <div class="sprite-grid-title">🔊 ตั้งค่าเสียงประกอบ (Audio / BGM / SFX)</div>
+        ${html}
+      </div>
+    `;
   }
 
-  selectFirstInCurrentTab() {
-    const items = this.getSortedItems();
-    if (items.length > 0) {
-      this.selectEntity(items[0].id);
-    }
-  }
-
-  getSortedItems() {
-    const col = this.getCurrentCollection() || {};
-    let items = Object.values(col);
-    if (this.tab === "monsters") {
-      const tierFilter = document.getElementById("monster-tier-filter")?.value || "all";
-      if (tierFilter !== "all") {
-        items = items.filter((m) => m.tier === tierFilter);
-      }
-      items.sort((a, b) => (a.stage || 0) - (b.stage || 0));
-    } else {
-      items.sort((a, b) => (a.classTier || 1) - (b.classTier || 1));
-    }
-    return items;
-  }
-
-  renderList() {
-    const container = document.getElementById("entity-list");
-    if (!container) return;
-    const items = this.getSortedItems();
-    container.innerHTML = "";
-
-    items.forEach((item) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `entity-item ${item.id === this.selectedId ? "active" : ""}`;
-      const sub =
-        this.tab === "monsters"
-          ? `Stage ${item.stage ?? 0} • ${item.tier} • HP ${item.hp}`
-          : `Tier ${item.classTier || 1} • HP ${item.hp} • ${item.skillType}`;
-      btn.innerHTML = `
-        <img src="${item.bodyUrl || item.spriteUrl || createChibiBodyDataUrl()}" alt="" />
-        <div class="entity-item-info">
-          <strong>${item.name}</strong>
-          <small>${sub}</small>
+  renderSpriteSlotsHtml(d) {
+    const sprites = d.sprites || {};
+    const slots = ACTION_STATES.map((st) => {
+      const val = sprites[st.key] || (st.key === "idle" ? d.bodyUrl || "" : "");
+      return `
+        <div class="sprite-slot">
+          <span>${st.label}</span>
+            <div class="sprite-slot-row">
+            <input type="text" data-key="sprites.${st.key}" value="${String(val).replace(/"/g, "&quot;")}" placeholder="URL หรืออัปโหลด" />
+            <label class="btn btn-outline btn-sm" style="padding:4px 8px;">
+              📁
+              <input type="file" accept="image/*,video/*" data-sprite-upload="${st.key}" hidden />
+            </label>
+          </div>
         </div>
       `;
-      btn.addEventListener("click", () => this.selectEntity(item.id));
-      container.appendChild(btn);
-    });
+    }).join("");
+
+    return `
+      <div class="sprite-grid">
+        <div class="sprite-grid-title">🎬 รูปท่าทางตัวละคร 6 สถานะ (ยืน / เดิน / วิ่ง / กระโดด / โจมตี / รับดาเมจ)</div>
+        ${slots}
+      </div>
+    `;
   }
 
-  selectEntity(id) {
-    const item = this.getCurrentCollection()?.[id];
-    if (!item) return;
-    this.selectedId = id;
-    this.fillForm(item);
-    document.getElementById("editor-heading").textContent = `แก้ไข: ${item.name} (${item.id})`;
-    this.renderList();
-  }
-
-  fillForm(item) {
-    const setVal = (id, val) => {
-      const el = document.getElementById(id);
-      if (el) el.value = val ?? "";
-    };
-    setVal("f-id", item.id);
-    setVal("f-name", item.name);
-    setVal("f-tier", item.tier || "miniboss");
-    setVal("f-stage", item.stage ?? 1);
-    setVal("f-expReward", item.expReward ?? 100);
-    setVal("f-classTier", item.classTier ?? 1);
-    setVal("f-unlockLevel", item.unlockLevel ?? 1);
-    setVal("f-promoteLevel", item.promoteLevel ?? 3);
-    setVal("f-nextClassId", item.nextClassId || "");
-    setVal("f-shot2Type", item.shot2Type || "pierce");
-    setVal("f-hp", item.hp ?? 1000);
-    setVal("f-attackPower", item.attackPower ?? 200);
-    setVal("f-blastRadius", item.blastRadius ?? 46);
-    setVal("f-moveFuel", item.moveFuel ?? 100);
-    setVal("f-chargeShotMultiplier", item.chargeShotMultiplier ?? 1.45);
-    setVal("f-skillType", item.skillType || "shield");
-    setVal("f-skillCooldown", item.skillCooldown ?? 3);
-    setVal("f-skillDuration", item.skillDuration ?? 2);
-    setVal("f-skillValue", item.skillValue ?? 45);
-    setVal("f-bodyUrl", item.bodyUrl || "");
-    setVal("f-headUrl", item.headUrl || "");
-    setVal("f-spriteUrl", item.spriteUrl || "");
-    setVal("f-customShootSoundUrl", item.customShootSoundUrl || "");
-    setVal("f-customBulletUrl", item.customBulletUrl || "");
-
-    const ht = item.headTransform || { offsetX: 0, offsetY: -36, scale: 0.92, rotation: 0 };
-    setVal("f-ht-ox", ht.offsetX ?? 0);
-    setVal("f-ht-oy", ht.offsetY ?? -36);
-    setVal("f-ht-sc", ht.scale ?? 0.92);
-    setVal("f-ht-rot", ht.rotation ?? 0);
-    this.updateSliderLabels();
-  }
-
-  readForm() {
-    const num = (id, def = 0) => {
-      const v = Number(document.getElementById(id)?.value);
-      return Number.isFinite(v) ? v : def;
-    };
-    const str = (id) => (document.getElementById(id)?.value || "").trim();
-
-    const base = {
-      id: str("f-id").replace(/[^a-zA-Z0-9_-]/g, "_"),
-      name: str("f-name") || "Unnamed",
-      hp: num("f-hp", 1000),
-      attackPower: num("f-attackPower", 200),
-      blastRadius: num("f-blastRadius", 46),
-      moveFuel: num("f-moveFuel", 100),
-      chargeShotMultiplier: num("f-chargeShotMultiplier", 1.45),
-      skillType: str("f-skillType") || "shield",
-      skillCooldown: num("f-skillCooldown", 3),
-      skillDuration: num("f-skillDuration", 2),
-      skillValue: num("f-skillValue", 45),
-      bodyUrl: str("f-bodyUrl"),
-      headUrl: str("f-headUrl"),
-      spriteUrl: str("f-spriteUrl"),
-      customShootSoundUrl: str("f-customShootSoundUrl"),
-      customBulletUrl: str("f-customBulletUrl"),
-      headTransform: {
-        offsetX: num("f-ht-ox", 0),
-        offsetY: num("f-ht-oy", -36),
-        scale: num("f-ht-sc", 0.92),
-        rotation: num("f-ht-rot", 0)
-      }
-    };
-
-    if (this.tab === "monsters") {
-      base.tier = str("f-tier") || "miniboss";
-      base.stage = num("f-stage", 1);
-      base.expReward = num("f-expReward", 100);
-    } else {
-      base.classTier = num("f-classTier", 1);
-      base.unlockLevel = num("f-unlockLevel", 1);
-      base.promoteLevel = num("f-promoteLevel", 3);
-      base.nextClassId = str("f-nextClassId");
-      base.shot2Type = str("f-shot2Type") || "pierce";
+  syncFieldToDraft(input) {
+    const key = input.dataset.key;
+    let val =
+      input.type === "checkbox"
+        ? input.checked
+        : input.type === "number" || input.type === "range"
+        ? Number(input.value)
+        : input.value;
+    if (input.type === "range") {
+      const badge = document.querySelector(`[data-range-val="${key}"]`);
+      if (badge) badge.textContent = String(val);
     }
-    return base;
+    if (key === "allowedNames" && typeof val === "string") {
+      val = val
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    }
+    if (key.includes(".")) {
+      const [parent, child] = key.split(".");
+      this.draft[parent] = this.draft[parent] || {};
+      this.draft[parent][child] = val;
+      if (parent === "sprites" && child === "idle") {
+        this.draft.bodyUrl = val;
+      }
+    } else {
+      this.draft[key] = val;
+      if (key === "bodyUrl") {
+        this.draft.sprites = this.draft.sprites || {};
+        this.draft.sprites.idle = val;
+      }
+    }
+    this.renderPreview();
   }
 
-  async saveCurrentEntity() {
-    const data = this.readForm();
-    if (!data.id) {
-      this.showToast("กรุณาระบุ ID ของตัวละคร");
+  renderPreview() {
+    const canvas = document.getElementById("dash-preview-canvas");
+    if (!canvas || !this.draft) return;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const d = this.draft;
+    const timeSec = performance.now() / 1000;
+    const stateBar = document.getElementById("preview-state-bar");
+    const isChar = this.activeCat === "players" || this.activeCat === "monsters";
+    if (stateBar) stateBar.classList.toggle("hidden", !isChar);
+
+    if (isChar) {
+      const st = this.previewState || "idle";
+      const zJump = st === "jump" ? Math.abs(Math.sin(timeSec * 4.5)) * 36 : 0;
+      drawLayeredChibi(ctx, {
+        x: canvas.width / 2,
+        y: canvas.height - 26,
+        z: zJump,
+        bodyUrl: d.bodyUrl || "",
+        sprites: d.sprites || null,
+        actionState: st,
+        isMoving: st === "walk" || st === "run",
+        attackAnimTimer: st === "attack" ? 0.2 : 0,
+        skillAnimTimer: st === "skill" ? 0.2 : 0,
+        hurtTimer: st === "hurt" ? 0.2 : 0,
+        headUrl: d.headUrl || "",
+        headTransform: d.headTransform,
+        scale: (d.scale || 1) * 1.25,
+        time: timeSec
+      });
+    } else if (this.activeCat === "backgrounds") {
+      const ox = d.offsetX || 0;
+      const oy = d.offsetY || 0;
+      const sc = d.scale || 1;
+      ctx.save();
+      ctx.translate(canvas.width / 2 + ox, canvas.height / 2 + oy);
+      ctx.scale(sc, sc);
+      ctx.translate(-canvas.width / 2, -canvas.height / 2);
+      const img = d.bgUrl ? getCachedImage(d.bgUrl) : null;
+      if (img) {
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      } else {
+        const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        g.addColorStop(0, d.skyTop || "#1e3a8a");
+        g.addColorStop(0.6, d.skyBottom || "#60a5fa");
+        g.addColorStop(0.61, d.floorColor || "#475569");
+        g.addColorStop(1, "#1e293b");
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      ctx.restore();
+    } else {
+      const ox = d.offsetX || 0;
+      const oy = d.offsetY || 0;
+      const sc = d.scale || 1;
+      ctx.save();
+      ctx.translate(canvas.width / 2 + ox, canvas.height / 2 + oy);
+      ctx.scale(sc, sc);
+      const img = d.spriteUrl ? getCachedImage(d.spriteUrl) : null;
+      if (img) {
+        ctx.drawImage(img, -48, -48, 96, 96);
+      } else {
+        ctx.fillStyle = d.color || "#38bdf8";
+        ctx.beginPath();
+        ctx.arc(0, 0, 42, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.font = "36px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(d.icon || "✨", 0, 0);
+      }
+      ctx.restore();
+    }
+  }
+
+  async saveCurrent() {
+    if (!this.draft?.id) {
+      this.toast("กรุณาระบุ ID");
       return;
     }
-    const col = this.getCurrentCollection();
-    if (this.selectedId && this.selectedId !== data.id) {
-      delete col[this.selectedId];
-    }
-    col[data.id] = data;
-    this.selectedId = data.id;
-
-    const dbPath = this.tab === "players" ? "game_data/players" : "game_data/monsters";
-    try {
-      await dbWrite(dbPath, col);
-      this.renderList();
-      document.getElementById("editor-heading").textContent = `แก้ไข: ${data.name} (${data.id})`;
-      this.showToast(`💾 บันทึก '${data.name}' ลง ${dbPath} เรียบร้อย!`);
-    } catch (err) {
-      this.showToast("บันทึกไม่สำเร็จ: " + err.message);
-    }
-  }
-
-  async deleteCurrentEntity() {
-    if (!this.selectedId) return;
-    if (!confirm(`ยืนยันการลบ '${this.selectedId}' ?`)) return;
-    const col = this.getCurrentCollection();
-    delete col[this.selectedId];
-    const dbPath = this.tab === "players" ? "game_data/players" : "game_data/monsters";
-    await dbWrite(dbPath, col);
-    this.selectedId = null;
+    const id = String(this.draft.id).trim();
+    this.draft.id = id;
+    this.catalog[this.activeCat][id] = structuredClone(this.draft);
+    this.selectedId = id;
+    await dbWrite(`${CATEGORY_CONFIG[this.activeCat].path}/${id}`, this.draft);
     this.renderList();
-    this.selectFirstInCurrentTab();
-    this.showToast("🗑️ ลบข้อมูลเรียบร้อยแล้ว");
+    this.toast(`บันทึก ${this.draft.name || id} สำเร็จ!`);
   }
 
-  updateSliderLabels() {
-    const set = (id, txt) => {
-      const el = document.getElementById(id);
-      if (el) el.textContent = txt;
-    };
-    set("val-ox", document.getElementById("f-ht-ox")?.value ?? "0");
-    set("val-oy", document.getElementById("f-ht-oy")?.value ?? "-36");
-    set("val-sc", document.getElementById("f-ht-sc")?.value ?? "0.92");
-    set("val-rot", `${document.getElementById("f-ht-rot")?.value ?? "0"}°`);
-    set("val-proj-scale", Number(document.getElementById("s-proj-scale")?.value ?? 1).toFixed(2));
-    set("val-vfx-intensity", Number(document.getElementById("s-vfx-intensity")?.value ?? 1).toFixed(1));
+  async deleteCurrent() {
+    if (!this.selectedId) return;
+    delete this.catalog[this.activeCat][this.selectedId];
+    await dbDelete(`${CATEGORY_CONFIG[this.activeCat].path}/${this.selectedId}`);
+    this.selectFirstInCategory();
+    this.toast("ลบรายการเรียบร้อย");
   }
 
-  fillSettingsForm(s) {
-    const cfg = mergeGameSettings(s);
-    const setVal = (id, v) => {
-      const el = document.getElementById(id);
-      if (el) el.value = v ?? "";
-    };
-    const setChk = (id, v) => {
-      const el = document.getElementById(id);
-      if (el) el.checked = Boolean(v);
-    };
-
-    setVal("s-snd-shoot", cfg.sounds.shootUrl);
-    setVal("s-snd-heavy", cfg.sounds.heavyShootUrl);
-    setVal("s-snd-explosion", cfg.sounds.explosionUrl);
-    setVal("s-snd-miss", cfg.sounds.missUrl);
-    setVal("s-snd-skill", cfg.sounds.skillUrl);
-    setVal("s-snd-pickup", cfg.sounds.pickupUrl);
-
-    setVal("s-proj-cannon", cfg.projectiles.cannonUrl);
-    setVal("s-proj-cluster", cfg.projectiles.clusterUrl);
-    setVal("s-proj-laser", cfg.projectiles.laserUrl);
-    setVal("s-proj-skill", cfg.projectiles.skillUrl);
-    setVal("s-proj-ss", cfg.projectiles.ssUrl);
-    setVal("s-proj-barrage", cfg.projectiles.barrageUrl);
-    setVal("s-proj-scale", cfg.projectiles.scale ?? 1.0);
-
-    setVal("s-vfx-explosionUrl", cfg.vfx.explosionUrl);
-    setVal("s-vfx-explosionColor", cfg.vfx.explosionColor || "#fb923c");
-    setVal("s-vfx-trailColor", cfg.vfx.trailColor);
-    setVal("s-vfx-intensity", cfg.vfx.intensity ?? 1.0);
-    setChk("s-vfx-shake", cfg.vfx.screenShake);
-
-    setVal("s-env-bgUrl", cfg.environment.customBgUrl);
-    setVal("s-env-structureUrl", cfg.environment.customStructureUrl);
-    setVal("s-env-skyTop", cfg.environment.skyTopColor);
-    setVal("s-env-skyBottom", cfg.environment.skyBottomColor);
-    setVal("s-env-groundTop", cfg.environment.groundTopColor);
-    setVal("s-env-groundDeep", cfg.environment.groundDeepColor);
-    setVal("s-env-rimColor", cfg.environment.rimColor);
-    setVal("s-env-hazardOverride", cfg.environment.hazardOverride || "auto");
-    setVal("s-env-hazardColor", cfg.environment.hazardColor);
-    setChk("s-env-showStructure", cfg.environment.showStructure);
-    setChk("s-env-showWeather", cfg.environment.showWeatherParticles);
-    this.updateSliderLabels();
-  }
-
-  readSettingsForm() {
-    const str = (id) => (document.getElementById(id)?.value || "").trim();
-    const num = (id, def) => {
-      const v = Number(document.getElementById(id)?.value);
-      return Number.isFinite(v) ? v : def;
-    };
-    const chk = (id, def = true) => {
-      const el = document.getElementById(id);
-      return el ? Boolean(el.checked) : def;
-    };
-
-    return mergeGameSettings({
-      sounds: {
-        shootUrl: str("s-snd-shoot"),
-        heavyShootUrl: str("s-snd-heavy"),
-        explosionUrl: str("s-snd-explosion"),
-        missUrl: str("s-snd-miss") || "./miss-fart.mp3",
-        skillUrl: str("s-snd-skill"),
-        pickupUrl: str("s-snd-pickup")
-      },
-      projectiles: {
-        cannonUrl: str("s-proj-cannon"),
-        clusterUrl: str("s-proj-cluster"),
-        laserUrl: str("s-proj-laser"),
-        skillUrl: str("s-proj-skill"),
-        ssUrl: str("s-proj-ss"),
-        barrageUrl: str("s-proj-barrage"),
-        scale: num("s-proj-scale", 1.0)
-      },
-      vfx: {
-        explosionUrl: str("s-vfx-explosionUrl"),
-        explosionColor: str("s-vfx-explosionColor") || "#fb923c",
-        trailColor: str("s-vfx-trailColor"),
-        intensity: num("s-vfx-intensity", 1.0),
-        screenShake: chk("s-vfx-shake", true)
-      },
-      environment: {
-        customBgUrl: str("s-env-bgUrl"),
-        customStructureUrl: str("s-env-structureUrl"),
-        skyTopColor: str("s-env-skyTop"),
-        skyBottomColor: str("s-env-skyBottom"),
-        groundTopColor: str("s-env-groundTop"),
-        groundDeepColor: str("s-env-groundDeep"),
-        rimColor: str("s-env-rimColor"),
-        hazardOverride: str("s-env-hazardOverride") || "auto",
-        hazardColor: str("s-env-hazardColor"),
-        showStructure: chk("s-env-showStructure", true),
-        showWeatherParticles: chk("s-env-showWeather", true)
-      }
-    });
-  }
-
-  async saveSettingsFromForm() {
-    try {
-      this.settings = await saveGameSettings(this.readSettingsForm());
-      this.showToast("💾 บันทึกเสียง กระสุน เอฟเฟกต์ และฉากลง Firebase เรียบร้อย!");
-    } catch (err) {
-      this.showToast("บันทึกไม่สำเร็จ: " + err.message);
-    }
-  }
-
-  previewLoop(ts) {
-    this.time = ts / 1000;
-    if (this.previewCtx && !document.getElementById("dashboard-app")?.classList.contains("hidden")) {
-      const ctx = this.previewCtx;
-      const w = this.previewCanvas.width;
-      const h = this.previewCanvas.height;
-      ctx.clearRect(0, 0, w, h);
-
-      // เส้นกากบาทอ้างอิงพื้น
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.18)";
-      ctx.beginPath();
-      ctx.moveTo(0, h * 0.78);
-      ctx.lineTo(w, h * 0.78);
-      ctx.moveTo(w / 2, 0);
-      ctx.lineTo(w / 2, h);
-      ctx.stroke();
-
-      const data = this.readForm();
-      drawLayeredChibi(ctx, {
-        x: w / 2,
-        y: h * 0.78,
-        facing: 1,
-        aimAngle: 35,
-        bodyUrl: data.bodyUrl,
-        headUrl: data.headUrl || this.sampleHeadUrl,
-        spriteUrl: data.spriteUrl,
-        headTransform: data.headTransform,
-        reaction: "idle",
-        drawCannon: true,
-        scale: 1.45,
-        time: this.time
-      });
-    }
-    requestAnimationFrame((t) => this.previewLoop(t));
+  toast(msg) {
+    const el = document.getElementById("dash-toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove("hidden");
+    clearTimeout(this._t);
+    this._t = setTimeout(() => el.classList.add("hidden"), 2500);
   }
 }
 
