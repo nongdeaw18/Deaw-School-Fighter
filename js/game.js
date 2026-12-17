@@ -1349,12 +1349,13 @@ class ChibiFighterApp {
     });
   }
 
-  spawnCustomEffect(effectId, x, y, z, fallbackColor = "#fde047", fallbackRadius = 36) {
+  spawnCustomEffect(effectId, x, y, z, fallbackColor = "#fde047", fallbackRadius = 36, opts = {}) {
     const ef = this.catalog?.effects?.[effectId];
     if (ef?.sounds?.play) {
       this.playSoundUrl(ef.sounds.play, 440, 0.1);
     }
-    const dur = ef?.durationMs ? ef.durationMs / 1000 : 0.28;
+    const dur = Number(ef?.duration ?? ef?.durationMs ?? 280) / 1000;
+    const isLoop = Boolean(ef?.loop);
     this.state.effects.push({
       x,
       y,
@@ -1362,6 +1363,10 @@ class ChibiFighterApp {
       color: ef?.color || fallbackColor,
       radius: fallbackRadius,
       layer: ef?.layer || "front",
+      motionType: ef?.motionType || "pop_scale",
+      intensity: Number(ef?.intensity ?? 1),
+      loop: isLoop,
+      loopCycles: isLoop ? 3 : 1,
       spriteUrl: ef?.spriteUrl || "",
       offsetX: ef?.offsetX || 0,
       offsetY: ef?.offsetY || 0,
@@ -1369,6 +1374,73 @@ class ChibiFighterApp {
       life: dur,
       maxLife: dur
     });
+
+    if (ef && ef.effectAction && ef.effectAction !== "none" && (!this.isOnlineMatch || this.mp.isHost)) {
+      this.applyEffectGameplayAction(ef, x, y, opts.facing || 1, opts.sourceType || "player");
+    }
+  }
+
+  applyEffectGameplayAction(ef, x, y, facing = 1, sourceType = "player") {
+    const scope = ef.targetScope || "both";
+    const action = ef.effectAction || "none";
+    const val = Number(ef.effectValue ?? 0);
+    const durMs = Math.max(0, Number(ef.statusDuration ?? 0));
+    if (action === "none") return;
+
+    const now = performance.now();
+    const radius = Math.max(68, (ef.scale || 1) * 62);
+    const targets = [];
+
+    if (scope === "player" || scope === "both") {
+      for (const pl of this.state.players) {
+        if (pl.hp > 0 && Math.hypot(pl.x - x, pl.y - y) <= radius) {
+          targets.push({ entity: pl, isPlayer: true });
+        }
+      }
+    }
+    if (scope === "monster" || scope === "both") {
+      for (const en of this.state.enemies) {
+        if (en.hp > 0 && Math.hypot(en.x - x, en.y - y) <= radius) {
+          targets.push({ entity: en, isPlayer: false });
+        }
+      }
+    }
+
+    const localP = this.getLocalPlayer();
+    for (const { entity, isPlayer } of targets) {
+      if (action === "damage" && val > 0) {
+        this.damageEntity(entity, val, facing, !isPlayer && sourceType === "player" ? localP : null);
+      } else if (action === "heal" && val > 0) {
+        entity.hp = Math.min(entity.maxHp, entity.hp + val);
+        this.spawnFloatingText(entity.x, entity.y - 72, `+${val} HP`, "#4ade80");
+      } else if (action === "buff_atk") {
+        entity.atkBuff = val;
+        entity.atkBuffUntil = now + Math.max(1000, durMs);
+        this.spawnFloatingText(entity.x, entity.y - 72, `⚔️ +${val} ATK`, "#facc15");
+      } else if (action === "buff_def") {
+        entity.shieldHp = (entity.shieldHp || 0) + Math.max(10, val);
+        this.spawnFloatingText(entity.x, entity.y - 72, `🛡️ +${val} DEF`, "#38bdf8");
+      } else if (action === "buff_spd") {
+        entity.speedBuff = val;
+        entity.speedBuffUntil = now + Math.max(1000, durMs);
+        this.spawnFloatingText(entity.x, entity.y - 72, `👟 +${val} SPD`, "#a78bfa");
+      } else if (action === "debuff_slow") {
+        entity.speedBuff = -Math.abs(val || 60);
+        entity.speedBuffUntil = now + Math.max(1000, durMs);
+        this.spawnFloatingText(entity.x, entity.y - 72, `🐌 ช้าลง!`, "#94a3b8");
+      } else if (action === "stun") {
+        entity.stunUntil = now + Math.max(500, durMs);
+        this.spawnFloatingText(entity.x, entity.y - 72, `💫 STUN!`, "#fde047");
+      } else if (action === "knockback") {
+        entity.x += facing * Math.max(24, val || 50);
+        clampToArena(entity);
+      } else if (action === "dot") {
+        entity.dotDamage = Math.max(5, val || 10);
+        entity.dotUntil = now + Math.max(1200, durMs);
+        entity.lastDotAt = now;
+        this.spawnFloatingText(entity.x, entity.y - 72, `🔥 DOT!`, "#f97316");
+      }
+    }
   }
 
   launchSkillProjectile({ ownerType, ownerId, effectId, x, y, z, facing, damage, maxDist = 420 }) {
@@ -1418,12 +1490,15 @@ class ChibiFighterApp {
 
     // 1. Local Player Movement (Joystick + Keyboard)
     if (localP && localP.hp > 0) {
-      let mx = this.joyInput.x;
-      let my = this.joyInput.y;
-      if (this.keys.has("a") || this.keys.has("arrowleft")) mx -= 1;
-      if (this.keys.has("d") || this.keys.has("arrowright")) mx += 1;
-      if (this.keys.has("w") || this.keys.has("arrowup")) my -= 1;
-      if (this.keys.has("s") || this.keys.has("arrowdown")) my += 1;
+      const isStunned = now < (localP.stunUntil || 0);
+      let mx = isStunned ? 0 : this.joyInput.x;
+      let my = isStunned ? 0 : this.joyInput.y;
+      if (!isStunned) {
+        if (this.keys.has("a") || this.keys.has("arrowleft")) mx -= 1;
+        if (this.keys.has("d") || this.keys.has("arrowright")) mx += 1;
+        if (this.keys.has("w") || this.keys.has("arrowup")) my -= 1;
+        if (this.keys.has("s") || this.keys.has("arrowdown")) my += 1;
+      }
 
       const mag = Math.hypot(mx, my);
       if (mag > 0.05) {
@@ -1435,7 +1510,7 @@ class ChibiFighterApp {
         const spdBuff = now < (localP.speedBuffUntil || 0) ? localP.speedBuff || 0 : 0;
         const slowFactor = 1 - Math.min(0.65, (this.state.weather?.slowPct || 0) / 100);
         const runMult = isRunning ? 1.32 : 1.0;
-        const spd = ((localP.speed || 230) + spdBuff) * runMult * slowFactor;
+        const spd = Math.max(40, ((localP.speed || 230) + spdBuff) * runMult * slowFactor);
         localP.x += mx * spd * dt;
         localP.y += my * (spd * 0.72) * dt;
         if (Math.abs(mx) > 0.08) localP.facing = mx >= 0 ? 1 : -1;
@@ -1628,9 +1703,19 @@ class ChibiFighterApp {
       return true;
     });
 
-    // 5. Effects & Floating Texts
+    // 5. Effects (with loop cycles), DOT ticks & Floating Texts
+    for (const ent of [...this.state.players, ...this.state.enemies]) {
+      if (ent.hp > 0 && now < (ent.dotUntil || 0) && now - (ent.lastDotAt || 0) >= 800) {
+        ent.lastDotAt = now;
+        this.damageEntity(ent, ent.dotDamage || 10, 0);
+      }
+    }
     this.state.effects = this.state.effects.filter((fx) => {
       fx.life -= dt;
+      if (fx.life <= 0 && fx.loop && (fx.loopCycles || 0) > 1) {
+        fx.loopCycles -= 1;
+        fx.life = fx.maxLife;
+      }
       return fx.life > 0;
     });
     this.state.floatingTexts = this.state.floatingTexts.filter((ft) => {

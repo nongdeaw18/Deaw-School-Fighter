@@ -10,8 +10,15 @@
  */
 
 import { dbDelete, dbWrite, uploadAssetFile } from "./firebase-config.js";
-import { loadGameCatalog, seedDefaultCatalog } from "./game-data.js";
-import { drawLayeredChibi, getCachedImage, preloadImage } from "./renderer.js";
+import {
+  EFFECT_ACTIONS,
+  EFFECT_MOTION_TYPES,
+  EFFECT_TARGET_SCOPES,
+  loadGameCatalog,
+  normalizeEffectItem,
+  seedDefaultCatalog
+} from "./game-data.js";
+import { drawAnimatedEffect, drawLayeredChibi, getCachedImage, preloadImage } from "./renderer.js";
 
 const ADMIN_PASS = "12345";
 const SESSION_KEY = "chibi_fighter_admin_ok";
@@ -55,16 +62,24 @@ const CATEGORY_CONFIG = {
     label: "เอฟเฟกต์",
     path: "game_data/effects",
     imageField: "spriteUrl",
-    defaults: () => ({
-      id: "fx_" + Date.now().toString().slice(-4),
-      name: "เอฟเฟกต์ใหม่",
-      type: "hit",
-      layer: "front",
-      color: "#fde047",
-      scale: 1.0,
-      durationMs: 300,
-      spriteUrl: ""
-    })
+    defaults: () =>
+      normalizeEffectItem({
+        id: "fx_" + Date.now().toString().slice(-4),
+        name: "เอฟเฟกต์ใหม่",
+        type: "hit",
+        layer: "front",
+        motionType: "pop_scale",
+        duration: 300,
+        intensity: 1,
+        loop: false,
+        targetScope: "both",
+        effectAction: "none",
+        effectValue: 0,
+        statusDuration: 0,
+        color: "#fde047",
+        scale: 1.0,
+        spriteUrl: ""
+      })
   },
   monsters: {
     label: "มอนสเตอร์ / บอส",
@@ -181,7 +196,22 @@ class DashboardApp {
       if (pass === ADMIN_PASS) {
         sessionStorage.setItem(SESSION_KEY, "1");
         this.enterApp();
-      } else {
+      } else if (this.activeCat === "effects") {
+      const durMs = Math.max(120, Number(d.duration ?? d.durationMs ?? 300));
+      const p = ((performance.now() % durMs) / durMs);
+      drawAnimatedEffect(
+        ctx,
+        {
+          ...d,
+          x: canvas.width / 2,
+          y: canvas.height / 2,
+          z: 0,
+          radius: 40
+        },
+        p,
+        timeSec
+      );
+    } else {
         this.toast("รหัสผ่านไม่ถูกต้อง");
       }
     });
@@ -527,16 +557,25 @@ class DashboardApp {
             { value: "back", label: "⬇️ หลังตัวละคร / สิ่งของ (Back)" }
           ]
         }) +
+        field("รูปแบบแอนิเมชัน (motionType)", "motionType", "select", {
+          options: EFFECT_MOTION_TYPES.map((m) => ({ value: m.id, label: m.label }))
+        }) +
+        field("เป้าหมายที่ได้รับผล (targetScope)", "targetScope", "select", {
+          options: EFFECT_TARGET_SCOPES.map((t) => ({ value: t.id, label: t.label }))
+        }) +
+        field("ประเภทผลกระทบ (effectAction)", "effectAction", "select", {
+          options: EFFECT_ACTIONS.map((a) => ({ value: a.id, label: a.label }))
+        }) +
+        field("ความแรงผลกระทบ (effectValue)", "effectValue", "number") +
+        field("ระยะเวลาติดสถานะ (statusDuration ms)", "statusDuration", "number") +
+        field("ระยะเวลาแอนิเมชัน (duration ms)", "duration", "number") +
+        field("ความเข้มแอนิเมชัน (intensity)", "intensity", "range", { min: 0.2, max: 3.0, step: 0.1, defaultVal: 1.0 }) +
+        field("เล่นวนซ้ำ (loop)", "loop", "checkbox") +
         field("Color", "color", "color") +
-        field("Duration (ms)", "durationMs", "number") +
         field("Offset X", "offsetX", "range", { min: -80, max: 80, step: 2, defaultVal: 0 }) +
         field("Offset Y", "offsetY", "range", { min: -80, max: 80, step: 2, defaultVal: 0 }) +
         field("Scale", "scale", "range", { min: 0.4, max: 2.5, step: 0.05, defaultVal: 1.0 }) +
-        field("Sprite URL (ปกติ)", "spriteUrl", "text", { full: true }) +
-        `<div class="full-col sprite-slot-row" style="align-items:end;">
-          <label style="flex:1;">รูป/คลิปตอนเสียหายหรือแตก (Broken Sprite)<input type="text" data-key="brokenSpriteUrl" value="${String(d.brokenSpriteUrl || "").replace(/"/g, "&quot;")}" /></label>
-          <label class="btn btn-outline btn-sm" style="margin-bottom:2px;">📁 อัปโหลดตอนแตก<input type="file" accept="image/*,video/*" id="f-upload-prop-broken" hidden /></label>
-        </div>` +
+        field("Sprite / GIF / Video URL", "spriteUrl", "text", { full: true }) +
         this.renderAudioSlotsHtml(d, [
           { key: "sounds.play", label: "🔊 เสียงเอฟเฟกต์" }
         ]);
@@ -707,6 +746,9 @@ class DashboardApp {
         this.draft.sprites = this.draft.sprites || {};
         this.draft.sprites.idle = val;
       }
+      if (key === "duration") {
+        this.draft.durationMs = Number(val) || 300;
+      }
     }
     this.renderPreview();
   }
@@ -763,6 +805,21 @@ class DashboardApp {
         ctx.fillRect(0, 0, canvas.width, canvas.height);
       }
       ctx.restore();
+    } else if (this.activeCat === "effects") {
+      const durMs = Math.max(120, Number(d.duration ?? d.durationMs ?? 300));
+      const p = ((performance.now() % durMs) / durMs);
+      drawAnimatedEffect(
+        ctx,
+        {
+          ...d,
+          x: canvas.width / 2,
+          y: canvas.height / 2,
+          z: 0,
+          radius: 40
+        },
+        p,
+        timeSec
+      );
     } else {
       const ox = d.offsetX || 0;
       const oy = d.offsetY || 0;

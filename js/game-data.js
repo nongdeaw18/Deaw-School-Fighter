@@ -31,6 +31,57 @@ export const WEATHER_TYPES = [
   { id: "random", label: "🎲 สุ่มฤดูกาล/สภาวะ" }
 ];
 
+export const EFFECT_MOTION_TYPES = [
+  { id: "flash", label: "⚡ กะพริบแสง (flash)" },
+  { id: "shake", label: "📳 สั่นสะเทือน (shake)" },
+  { id: "orbit", label: "🌀 วนรอบตัว (orbit)" },
+  { id: "fly_up", label: "⬆️ ลอยขึ้น (fly_up)" },
+  { id: "fly_down", label: "⬇️ ตกลง (fly_down)" },
+  { id: "explode", label: "💥 ระเบิดขยาย (explode)" },
+  { id: "pulse", label: "💓 เต้นเป็นจังหวะ (pulse)" },
+  { id: "spin", label: "🔄 หมุนควง (spin)" },
+  { id: "bounce", label: "🏀 เด้งดึ๋ง (bounce)" },
+  { id: "slide_horizontal", label: "↔️ เลื่อนแนวนอน (slide_horizontal)" },
+  { id: "pop_scale", label: "✨ เด้งขยาย (pop_scale)" },
+  { id: "float", label: "☁️ ลอยนุ่มนวล (float)" }
+];
+
+export const EFFECT_TARGET_SCOPES = [
+  { id: "both", label: "👥 ทั้งตัวละครและมอนสเตอร์ (both)" },
+  { id: "player", label: "🧑 เฉพาะตัวละครผู้เล่น (player)" },
+  { id: "monster", label: "👾 เฉพาะมอนสเตอร์/บอส (monster)" }
+];
+
+export const EFFECT_ACTIONS = [
+  { id: "none", label: "🎨 แสดงผลภาพอย่างเดียว (none)" },
+  { id: "damage", label: "💥 สร้างดาเมจ / ลด HP (damage)" },
+  { id: "heal", label: "💚 ฮีล / ฟื้นฟู HP (heal)" },
+  { id: "buff_atk", label: "⚔️ บัฟเพิ่มพลังโจมตี (buff_atk)" },
+  { id: "buff_def", label: "🛡️ บัฟเพิ่มพลังป้องกัน / เกราะ (buff_def)" },
+  { id: "buff_spd", label: "👟 บัฟเพิ่มความเร็วเคลื่อนที่ (buff_spd)" },
+  { id: "debuff_slow", label: "🐌 ดีบัฟลดความเร็ว / หนืด (debuff_slow)" },
+  { id: "stun", label: "💫 สตั๊น / ชะงักหยุดเคลื่อนไหว (stun)" },
+  { id: "knockback", label: "💨 ผลักกระเด็นตามทิศทาง (knockback)" },
+  { id: "dot", label: "🔥 ดาเมจต่อเนื่อง พิษ/ไฟไหม้ (dot)" }
+];
+
+export function normalizeEffectItem(raw = {}) {
+  const dur = Number(raw.duration ?? raw.durationMs ?? 300);
+  return {
+    ...raw,
+    layer: raw.layer || "front",
+    motionType: raw.motionType || "pop_scale",
+    duration: Number.isFinite(dur) && dur > 0 ? dur : 300,
+    durationMs: Number.isFinite(dur) && dur > 0 ? dur : 300,
+    intensity: Number.isFinite(Number(raw.intensity)) ? Number(raw.intensity) : 1,
+    loop: Boolean(raw.loop ?? false),
+    targetScope: raw.targetScope || "both",
+    effectAction: raw.effectAction || "none",
+    effectValue: Number.isFinite(Number(raw.effectValue)) ? Number(raw.effectValue) : 0,
+    statusDuration: Number.isFinite(Number(raw.statusDuration)) ? Number(raw.statusDuration) : 0
+  };
+}
+
 export const SKILLS_META = {
   dash_strike: { name: "พุ่งศอกโรงเรียนเดียว", icon: "⚡", cooldownMs: 4200, spCost: 25, desc: "พุ่งกระแทกศัตรูเป็นเส้นตรง" },
   shockwave: { name: "ตบสะเทือนลานธง", icon: "💥", cooldownMs: 5000, spCost: 30, desc: "ปล่อยคลื่นกระแทกรอบตัว" },
@@ -815,42 +866,74 @@ export function createDefaultDemons() {
  */
 export function createDefaultEffects() {
   return {
-    fx_hit: {
+    fx_hit: normalizeEffectItem({
       id: "fx_hit",
       name: "ฮิตสปาร์คหมัด",
       type: "hit",
+      layer: "front",
+      motionType: "explode",
+      duration: 260,
+      intensity: 1.2,
+      loop: false,
+      targetScope: "both",
+      effectAction: "none",
+      effectValue: 0,
+      statusDuration: 0,
       color: "#fde047",
       scale: 1.0,
-      durationMs: 260,
       spriteUrl: ""
-    },
-    fx_skill: {
+    }),
+    fx_skill: normalizeEffectItem({
       id: "fx_skill",
       name: "คลื่นพลังสกิล",
       type: "skill",
+      layer: "front",
+      motionType: "pulse",
+      duration: 420,
+      intensity: 1.3,
+      loop: false,
+      targetScope: "monster",
+      effectAction: "none",
+      effectValue: 0,
+      statusDuration: 0,
       color: "#38bdf8",
       scale: 1.4,
-      durationMs: 420,
       spriteUrl: ""
-    },
-    fx_prop_break: {
+    }),
+    fx_prop_break: normalizeEffectItem({
       id: "fx_prop_break",
       name: "เศษสิ่งของแตก",
       type: "break",
+      layer: "front",
+      motionType: "explode",
+      duration: 360,
+      intensity: 1.1,
+      loop: false,
+      targetScope: "both",
+      effectAction: "none",
+      effectValue: 0,
+      statusDuration: 0,
       color: "#f97316",
       scale: 1.1,
-      durationMs: 360,
       spriteUrl: ""
-    },
-    fx_class_up: {
+    }),
+    fx_class_up: normalizeEffectItem({
       id: "fx_class_up",
       name: "ออร่าอัปคลาส",
       type: "levelup",
+      layer: "back",
+      motionType: "orbit",
+      duration: 700,
+      intensity: 1.5,
+      loop: false,
+      targetScope: "player",
+      effectAction: "heal",
+      effectValue: 80,
+      statusDuration: 0,
       color: "#facc15",
       scale: 1.6,
-      durationMs: 700,
       spriteUrl: ""
-    }
+    })
   };
 }
 
@@ -888,13 +971,19 @@ export async function loadGameCatalog() {
   const defEffects = createDefaultEffects();
   const defDemons = createDefaultDemons();
 
+  const rawEffects = effects && Object.keys(effects).length ? { ...defEffects, ...effects } : defEffects;
+  const normalizedEffects = {};
+  for (const [k, v] of Object.entries(rawEffects)) {
+    normalizedEffects[k] = normalizeEffectItem(v);
+  }
+
   return {
     players: players && Object.keys(players).length ? { ...defPlayers, ...players } : defPlayers,
     monsters: monsters && Object.keys(monsters).length ? { ...defMonsters, ...monsters } : defMonsters,
     items: items && Object.keys(items).length ? { ...defItems, ...items } : defItems,
     props: props && Object.keys(props).length ? { ...defProps, ...props } : defProps,
     backgrounds: backgrounds && Object.keys(backgrounds).length ? { ...defBackgrounds, ...backgrounds } : defBackgrounds,
-    effects: effects && Object.keys(effects).length ? { ...defEffects, ...effects } : defEffects,
+    effects: normalizedEffects,
     demons: demons && Object.keys(demons).length ? { ...defDemons, ...demons } : defDemons
   };
 }

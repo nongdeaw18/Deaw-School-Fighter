@@ -410,6 +410,89 @@ export function renderPortraitDisplay(
   ctx.restore();
 }
 
+/**
+ * วาดเอฟเฟกต์พร้อมแอนิเมชัน 12 รูปแบบ (motionType) ใช้ได้ทั้งในเกมและ Dashboard Preview
+ */
+export function drawAnimatedEffect(ctx, fx, progress = 0, timeSec = 0) {
+  const p = Math.max(0, Math.min(1, progress));
+  const intensity = Number(fx.intensity ?? 1);
+  const motion = fx.motionType || "pop_scale";
+  let alpha = fx.loop ? 0.92 : Math.max(0, 1 - Math.pow(p, 1.6));
+  let dx = 0;
+  let dy = 0;
+  let rot = 0;
+  let sc = fx.scale || 1;
+
+  switch (motion) {
+    case "flash":
+      alpha *= 0.25 + 0.75 * Math.abs(Math.sin(p * Math.PI * 4 * intensity));
+      break;
+    case "shake":
+      dx = Math.sin(timeSec * 65) * 10 * intensity;
+      dy = Math.cos(timeSec * 52) * 5 * intensity;
+      break;
+    case "orbit":
+      dx = Math.cos(p * Math.PI * 2 * Math.max(1, intensity)) * 28;
+      dy = Math.sin(p * Math.PI * 2 * Math.max(1, intensity)) * 14;
+      break;
+    case "fly_up":
+      dy = -p * 68 * intensity;
+      break;
+    case "fly_down":
+      dy = (p - 0.5) * 76 * intensity;
+      break;
+    case "explode":
+      sc *= 0.45 + p * 1.35 * intensity;
+      break;
+    case "pulse":
+      sc *= 1 + Math.sin(p * Math.PI * 4 * intensity) * 0.28;
+      break;
+    case "spin":
+      rot = p * Math.PI * 2 * Math.max(1, intensity);
+      break;
+    case "bounce":
+      dy = -Math.abs(Math.sin(p * Math.PI * 3)) * 34 * intensity;
+      break;
+    case "slide_horizontal":
+      dx = (p - 0.5) * 90 * intensity;
+      break;
+    case "pop_scale":
+      sc *= Math.min(1.25, p * 3.2) * (1 - p * 0.2);
+      break;
+    case "float":
+      dy = Math.sin(p * Math.PI * 2) * 14 * intensity;
+      break;
+    default:
+      break;
+  }
+
+  const r = fx.radius || 36;
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.translate(fx.x + (fx.offsetX || 0) + dx, fx.y - (fx.z || 0) + (fx.offsetY || 0) + dy);
+  if (rot) ctx.rotate(rot);
+  if (sc !== 1) ctx.scale(sc, sc);
+
+  const img = fx.spriteUrl ? getCachedImage(fx.spriteUrl) : null;
+  if (img) {
+    const s = r * 2;
+    ctx.drawImage(img, -s / 2, -s / 2, s, s);
+  } else {
+    ctx.strokeStyle = fx.color || "#fde047";
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = fx.color || "#fde047";
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.35));
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 export class GameRenderer {
   constructor(canvas) {
     this.canvas = canvas;
@@ -447,7 +530,7 @@ export class GameRenderer {
 
     // 1.5 วาดเอฟเฟกต์ที่ตั้งค่าให้อยู่ "หลัง" ตัวละคร/มอนสเตอร์/สิ่งของ
     for (const fx of state.effects || []) {
-      if (fx.layer === "back") this.drawEffect(ctx, fx);
+      if (fx.layer === "back") this.drawEffect(ctx, fx, timeSec);
     }
 
     // 2. รวมทุก Entity บนพื้นมาเรียงตามแกน Y (2.5D Depth Sort)
@@ -488,7 +571,7 @@ export class GameRenderer {
 
     // 3. วาดเอฟเฟกต์ที่ตั้งค่าให้อยู่ "หน้า" ตัวละคร/มอนสเตอร์/สิ่งของ + กระสุนพลังสกิล + กับดักจอมมาร
     for (const fx of state.effects || []) {
-      if (fx.layer !== "back") this.drawEffect(ctx, fx);
+      if (fx.layer !== "back") this.drawEffect(ctx, fx, timeSec);
     }
     for (const proj of state.projectiles || []) {
       this.drawSkillProjectile(ctx, proj);
@@ -756,34 +839,9 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  drawEffect(ctx, fx) {
-    const p = 1 - Math.max(0, fx.life / fx.maxLife);
-    const alpha = Math.max(0, 1 - p);
-    const r = (fx.radius || 36) * (0.45 + p * 0.9);
-
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.translate(fx.x + (fx.offsetX || 0), fx.y - (fx.z || 0) + (fx.offsetY || 0));
-    if (fx.scale && fx.scale !== 1) ctx.scale(fx.scale, fx.scale);
-
-    const img = fx.spriteUrl ? getCachedImage(fx.spriteUrl) : null;
-    if (img) {
-      const s = r * 2;
-      ctx.drawImage(img, -s / 2, -s / 2, s, s);
-    } else {
-      ctx.strokeStyle = fx.color || "#fde047";
-      ctx.lineWidth = 4 * (1 - p * 0.6);
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.fillStyle = fx.color || "#fde047";
-      ctx.globalAlpha = alpha * 0.35;
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.55, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
+  drawEffect(ctx, fx, timeSec = 0) {
+    const p = 1 - Math.max(0, fx.life / Math.max(0.01, fx.maxLife));
+    drawAnimatedEffect(ctx, fx, p, timeSec);
   }
 
   drawSkillProjectile(ctx, proj) {
