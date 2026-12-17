@@ -238,18 +238,7 @@ export function drawLayeredChibi(
     ctx.rotate((ht.rotation * Math.PI) / 180);
 
     if (headImg) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(0, 0, headSize * 0.5, 0, Math.PI * 2);
-      ctx.clip();
       ctx.drawImage(headImg, -headSize / 2, -headSize / 2, headSize, headSize);
-      ctx.restore();
-
-      ctx.strokeStyle = isEnemy ? "rgba(251, 113, 133, 0.75)" : "rgba(255, 255, 255, 0.55)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, 0, headSize * 0.5, 0, Math.PI * 2);
-      ctx.stroke();
     } else {
       ctx.fillStyle = "#fed7aa";
       ctx.beginPath();
