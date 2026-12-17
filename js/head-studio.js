@@ -6,8 +6,6 @@
  * - บันทึกเป็น 256x256 PNG พื้นหลังโปร่งใสเพียง 1 หัวหลักใน localStorage ใช้ทั่วทั้งเกม!
  */
 
-import { createDefaultHeadDataUrl } from "./game-data.js";
-
 const SINGLE_HEAD_KEY = "chibi_gunbound_single_head_v2";
 const LEGACY_GALLERY_KEY = "chibi_gunbound_heads_gallery_v1";
 const EXPORT_SIZE = 256;
@@ -36,7 +34,7 @@ export function loadSinglePlayerHeadUrl() {
   } catch {
     // ignore
   }
-  return createDefaultHeadDataUrl({ mood: "idle", accessory: "goggles" });
+  return "";
 }
 
 export function saveSinglePlayerHeadUrl(dataUrl) {
@@ -87,8 +85,13 @@ export class HeadStudioController {
 
     if (this.modal && this.canvas) {
       this.bindUI();
-      // โหลดหัวปัจจุบันขึ้นแสดงบนแคนวาสทันที
-      this.loadImageDataUrl(loadSinglePlayerHeadUrl(), true);
+      // โหลดหัวปัจจุบันขึ้นแสดงบนแคนวาสเฉพาะเมื่อผู้เล่นเคยอัปโหลดไว้แล้ว
+      const initialHead = loadSinglePlayerHeadUrl();
+      if (initialHead) {
+        this.loadImageDataUrl(initialHead, true);
+      } else {
+        this.renderEditor();
+      }
     }
   }
 

@@ -288,58 +288,52 @@ export function drawLayeredChibi(
       ctx.fill();
     }
 
-    // วาดหัวคนจริงตาม headTransform + ขยับตามเฟรม GIF ของตัวละครอัตโนมัติ
-    const ht = {
-      offsetX: Number(headTransform?.offsetX ?? 0),
-      offsetY: Number(headTransform?.offsetY ?? -34),
-      scale: Number(headTransform?.scale ?? 0.94),
-      rotation: Number(headTransform?.rotation ?? 0)
-    };
-
-    ctx.save();
-    const headSize = 54 * ht.scale;
-    ctx.translate(ht.offsetX + (bodyFrame?.dx || 0), ht.offsetY - 14 + (bodyFrame?.dy || 0));
-    ctx.rotate((ht.rotation * Math.PI) / 180);
-
+    // วาดหัวคนจริงเฉพาะเมื่อมีรูปหัวที่อัปโหลดมา (ไม่มีการวาดหัว/วงกลมทับอัตโนมัติ)
     if (headImg) {
-      ctx.drawImage(headImg, -headSize / 2, -headSize / 2, headSize, headSize);
-    } else {
-      ctx.fillStyle = "#fed7aa";
-      ctx.beginPath();
-      ctx.arc(0, 0, headSize * 0.42, 0, Math.PI * 2);
-      ctx.fill();
-    }
+      const ht = {
+        offsetX: Number(headTransform?.offsetX ?? 0),
+        offsetY: Number(headTransform?.offsetY ?? -34),
+        scale: Number(headTransform?.scale ?? 0.94),
+        rotation: Number(headTransform?.rotation ?? 0)
+      };
 
-    // Dynamic Reaction Overlays
-    if (reaction === "hurt" || hurtTimer > 0) {
-      ctx.fillStyle = "rgba(239, 68, 68, 0.32)";
-      ctx.beginPath();
-      ctx.arc(0, 0, headSize * 0.5, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (reaction === "low_hp") {
-      ctx.fillStyle = "#38bdf8";
-      ctx.beginPath();
-      ctx.arc(headSize * 0.36, -headSize * 0.28, 4.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // ก้อนหัวโนปูดเมื่อโดนอัด
-    if (hitCount >= 1 || hurtTimer > 0) {
-      const throb = 1 + Math.sin(time * 16) * 0.12;
       ctx.save();
-      ctx.translate(headSize * 0.16, -headSize * 0.52);
-      ctx.scale(throb, throb);
-      ctx.fillStyle = "#fb7185";
-      ctx.strokeStyle = "#881337";
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 6.2, 8.2, 0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      const headSize = 54 * ht.scale;
+      ctx.translate(ht.offsetX + (bodyFrame?.dx || 0), ht.offsetY - 14 + (bodyFrame?.dy || 0));
+      ctx.rotate((ht.rotation * Math.PI) / 180);
+      ctx.drawImage(headImg, -headSize / 2, -headSize / 2, headSize, headSize);
+
+      // Dynamic Reaction Overlays
+      if (reaction === "hurt" || hurtTimer > 0) {
+        ctx.fillStyle = "rgba(239, 68, 68, 0.32)";
+        ctx.beginPath();
+        ctx.arc(0, 0, headSize * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (reaction === "low_hp") {
+        ctx.fillStyle = "#38bdf8";
+        ctx.beginPath();
+        ctx.arc(headSize * 0.36, -headSize * 0.28, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // ก้อนหัวโนปูดเมื่อโดนอัด
+      if (hitCount >= 1 || hurtTimer > 0) {
+        const throb = 1 + Math.sin(time * 16) * 0.12;
+        ctx.save();
+        ctx.translate(headSize * 0.16, -headSize * 0.52);
+        ctx.scale(throb, throb);
+        ctx.fillStyle = "#fb7185";
+        ctx.strokeStyle = "#881337";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 6.2, 8.2, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
       ctx.restore();
     }
-
-    ctx.restore();
   }
 
   ctx.restore(); // undo facing

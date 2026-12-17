@@ -12,7 +12,6 @@ import { db, isFirebaseConfigured, onValue, ref } from "./firebase-config.js";
 import {
   ARCHETYPES,
   SKILLS_META,
-  createDefaultHeadDataUrl,
   expNeededForLevel,
   grantExpToProfile,
   isPlayerNameAllowed,
@@ -511,7 +510,7 @@ class ChibiFighterApp {
 
   getEffectiveHeadUrl() {
     if (this.settings?.allowCustomHeadUpload === false) {
-      return createDefaultHeadDataUrl({ mood: "idle", accessory: "goggles" });
+      return "";
     }
     return loadSinglePlayerHeadUrl();
   }
