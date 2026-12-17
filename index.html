@@ -225,7 +225,7 @@
         <button id="btn-close-studio" type="button" class="btn btn-outline btn-sm">✕ ปิด</button>
       </div>
 
-      <div id="studio-status" class="studio-status">เลือกรูปใบหน้าของคุณ เพื่อใช้เป็นหัวตัวละครจิบิ</div>
+      <div id="studio-status" class="studio-status">เลือกรูปใบหน้าของคุณ เพื่อครอปวงรีและจัดตำแหน่งใช้เป็นหัวตัวละคร</div>
 
       <div class="studio-single-col">
         <label class="btn btn-primary file-label" style="width:100%;">
@@ -238,19 +238,13 @@
         </div>
 
         <div class="studio-toolbar" style="justify-content:center;">
-          <button id="btn-auto-bg-ai" type="button" class="btn btn-gold btn-sm">✨ ลบพื้นหลัง AI</button>
-          <button id="btn-auto-bg-fast" type="button" class="btn btn-primary btn-sm">⚡ ตัดพื้นหลังด่วน</button>
           <button id="btn-studio-circle" type="button" class="btn btn-outline btn-sm">⭕ ครอปวงรี</button>
-        </div>
-
-        <div class="studio-toolbar" style="justify-content:center;">
-          <button type="button" class="tool-btn active" data-studio-tool="erase">🧽 ยางลบ</button>
           <button type="button" class="tool-btn" data-studio-tool="restore">🖌️ กู้คืน</button>
-          <button type="button" class="tool-btn" data-studio-tool="move">✋ เลื่อน/ซูม</button>
+          <button type="button" class="tool-btn active" data-studio-tool="move">✋ เลื่อน/ซูม</button>
         </div>
 
         <div class="studio-sliders">
-          <label>ขนาดแปรง (<span id="studio-brush-val">22px</span>): <input id="studio-brush" type="range" min="6" max="54" value="22" /></label>
+          <label>ซูมเข้า-ซูมออก: <input id="studio-zoom" type="range" min="0.4" max="2.5" step="0.02" value="1" /></label>
         </div>
 
         <button id="btn-studio-save" type="button" class="btn btn-accent" style="width:100%;padding:12px;">
