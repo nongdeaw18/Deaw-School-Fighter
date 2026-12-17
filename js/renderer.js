@@ -467,11 +467,12 @@ export function drawAnimatedEffect(ctx, fx, progress = 0, timeSec = 0) {
   }
 
   const r = fx.radius || 36;
+  const drawDir = fx.autoFlip !== false ? (fx.facing || 1) * Number(fx.defaultFacing || 1) : 1;
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-  ctx.translate(fx.x + (fx.offsetX || 0) + dx, fx.y - (fx.z || 0) + (fx.offsetY || 0) + dy);
+  ctx.translate(fx.x + (fx.offsetX || 0) * drawDir + dx * (fx.facing || 1), fx.y - (fx.z || 0) + (fx.offsetY || 0) + dy);
   if (rot) ctx.rotate(rot);
-  if (sc !== 1) ctx.scale(sc, sc);
+  ctx.scale(sc * drawDir, sc);
 
   const img = fx.spriteUrl ? getCachedImage(fx.spriteUrl) : null;
   if (img) {
@@ -792,12 +793,13 @@ export class GameRenderer {
     const isMiniboss = f.tier === "miniboss";
     const baseScale = isBoss ? 1.28 : isMiniboss ? 1.12 : 0.96;
     const scale = baseScale * (f.scale || 1);
+    const drawFacing = f.autoFlip !== false ? (f.facing || 1) * Number(f.defaultFacing || 1) : 1;
 
     drawLayeredChibi(ctx, {
       x: f.x,
       y: f.y,
       z: f.z || 0,
-      facing: f.facing || 1,
+      facing: drawFacing,
       bodyUrl: f.bodyUrl,
       sprites: f.sprites,
       actionState: f.actionState || (f.isMoving ? "walk" : "idle"),
@@ -845,9 +847,10 @@ export class GameRenderer {
   }
 
   drawSkillProjectile(ctx, proj) {
+    const drawDir = proj.autoFlip !== false ? (proj.facing || 1) * Number(proj.defaultFacing || 1) : 1;
     ctx.save();
-    ctx.translate(proj.x + (proj.offsetX || 0), proj.y - (proj.z || 28) + (proj.offsetY || 0));
-    ctx.scale((proj.facing || 1) * (proj.scale || 1), proj.scale || 1);
+    ctx.translate(proj.x + (proj.offsetX || 0) * drawDir, proj.y - (proj.z || 28) + (proj.offsetY || 0));
+    ctx.scale(drawDir * (proj.scale || 1), proj.scale || 1);
     const img = proj.spriteUrl ? getCachedImage(proj.spriteUrl) : null;
     if (img) {
       ctx.drawImage(img, -32, -32, 64, 64);

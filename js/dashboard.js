@@ -180,6 +180,7 @@ class DashboardApp {
     this.selectedId = null;
     this.draft = null;
     this.previewState = "idle";
+    this.previewFacing = 1;
     this.previewRaf = null;
     this.init();
   }
@@ -199,10 +200,13 @@ class DashboardApp {
       } else if (this.activeCat === "effects") {
       const durMs = Math.max(120, Number(d.duration ?? d.durationMs ?? 300));
       const p = ((performance.now() % durMs) / durMs);
+      const autoFlip = d.autoFlip !== false;
+      const defFacing = Number(d.defaultFacing || 1);
       drawAnimatedEffect(
         ctx,
         {
           ...d,
+          facing: autoFlip ? this.previewFacing * defFacing : 1,
           x: canvas.width / 2,
           y: canvas.height / 2,
           z: 0,
@@ -269,6 +273,13 @@ class DashboardApp {
       btn.addEventListener("click", () => {
         this.previewState = btn.dataset.pstate;
         document.querySelectorAll("[data-pstate]").forEach((b) => b.classList.toggle("active", b === btn));
+      });
+    });
+
+    document.querySelectorAll("[data-pdir]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this.previewFacing = Number(btn.dataset.pdir || 1);
+        document.querySelectorAll("[data-pdir]").forEach((b) => b.classList.toggle("active", b === btn));
       });
     });
   }
@@ -377,10 +388,20 @@ class DashboardApp {
       field("พลังโจมตีสกิล (Skill Damage)", "skillDamage", "range", { min: 10, max: 250, step: 5, defaultVal: 55 }) +
       field("ระยะสกิล (Skill Range)", "skillRange", "range", { min: 60, max: 420, step: 10, defaultVal: 140 });
 
+    const flipFields = () =>
+      field("ทิศทางรูปต้นฉบับ (Default Facing)", "defaultFacing", "select", {
+        options: [
+          { value: "1", label: "▶️ รูปต้นฉบับหันขวา" },
+          { value: "-1", label: "◀️ รูปต้นฉบับหันซ้าย" }
+        ]
+      }) +
+      `<label class="checkbox-row"><input type="checkbox" data-key="autoFlip" ${d.autoFlip !== false ? "checked" : ""} /> 🔄 ฟลิปซ้าย-ขวาอัตโนมัติ (Auto Flip)</label>`;
+
     let html = field("ID (Key)", "id") + field("ชื่อรายการ", "name");
 
     if (this.activeCat === "players") {
       html +=
+        flipFields() +
         field("สายตัวละคร (Archetype)", "archetype", "select", {
           options: [
             { value: "boy", label: "นักเรียนชาย (boy)" },
@@ -416,6 +437,7 @@ class DashboardApp {
         ]);
     } else if (this.activeCat === "monsters") {
       html +=
+        flipFields() +
         field("Tier", "tier", "select", { options: ["normal", "miniboss", "boss"] }) +
         field("Stage", "stage", "number") +
         field("HP", "hp", "number") +
@@ -550,6 +572,7 @@ class DashboardApp {
         ]);
     } else if (this.activeCat === "effects") {
       html +=
+        flipFields() +
         field("Type", "type", "select", { options: ["hit", "skill", "break", "levelup"] }) +
         field("ลำดับชั้นการแสดงผล (Layer)", "layer", "select", {
           options: [
@@ -727,6 +750,9 @@ class DashboardApp {
       const badge = document.querySelector(`[data-range-val="${key}"]`);
       if (badge) badge.textContent = String(val);
     }
+    if (key === "defaultFacing") {
+      val = Number(val) || 1;
+    }
     if (key === "allowedNames" && typeof val === "string") {
       val = val
         .split(",")
@@ -762,16 +788,22 @@ class DashboardApp {
     const d = this.draft;
     const timeSec = performance.now() / 1000;
     const stateBar = document.getElementById("preview-state-bar");
+    const flipBar = document.getElementById("preview-flip-bar");
     const isChar = this.activeCat === "players" || this.activeCat === "monsters";
     if (stateBar) stateBar.classList.toggle("hidden", !isChar);
+    if (flipBar) flipBar.classList.toggle("hidden", !isChar && this.activeCat !== "effects");
 
     if (isChar) {
       const st = this.previewState || "idle";
       const zJump = st === "jump" ? Math.abs(Math.sin(timeSec * 4.5)) * 36 : 0;
+      const autoFlip = d.autoFlip !== false;
+      const defFacing = Number(d.defaultFacing || 1);
+      const drawFacing = autoFlip ? this.previewFacing * defFacing : 1;
       drawLayeredChibi(ctx, {
         x: canvas.width / 2,
         y: canvas.height - 26,
         z: zJump,
+        facing: drawFacing,
         bodyUrl: d.bodyUrl || "",
         sprites: d.sprites || null,
         actionState: st,
@@ -808,10 +840,13 @@ class DashboardApp {
     } else if (this.activeCat === "effects") {
       const durMs = Math.max(120, Number(d.duration ?? d.durationMs ?? 300));
       const p = ((performance.now() % durMs) / durMs);
+      const autoFlip = d.autoFlip !== false;
+      const defFacing = Number(d.defaultFacing || 1);
       drawAnimatedEffect(
         ctx,
         {
           ...d,
+          facing: autoFlip ? this.previewFacing * defFacing : 1,
           x: canvas.width / 2,
           y: canvas.height / 2,
           z: 0,

@@ -702,6 +702,8 @@ class ChibiFighterApp {
         skillType: cls.skillType,
         bodyUrl: cls.bodyUrl,
         sprites: cls.sprites || null,
+        defaultFacing: cls.defaultFacing || 1,
+        autoFlip: cls.autoFlip !== false,
         actionState: rp.actionState || "idle",
         headUrl: rp.headUrl || "",
         headTransform: cls.headTransform,
@@ -747,6 +749,8 @@ class ChibiFighterApp {
       skillRange: Number(cls.skillRange || 130),
       bodyUrl: cls.bodyUrl,
       sprites: cls.sprites || null,
+      defaultFacing: cls.defaultFacing || 1,
+      autoFlip: cls.autoFlip !== false,
       sounds: cls.sounds || null,
       actionState: "idle",
       headUrl: heads.urls.idle,
@@ -1032,7 +1036,10 @@ class ChibiFighterApp {
     p.attackAnimTimer = 0.22;
     p.comboStep = (p.comboStep + 1) % 3;
     this.playSoundUrl(p.sounds?.attack, 220 + p.comboStep * 45, 0.07);
-    this.spawnCustomEffect(p.attackEffectId || "fx_hit", p.x + p.facing * 42, p.y, (p.z || 0) + 32, "#fde047", 32);
+    this.spawnCustomEffect(p.attackEffectId || "fx_hit", p.x + p.facing * 42, p.y, (p.z || 0) + 32, "#fde047", 32, {
+      facing: p.facing,
+      sourceType: "player"
+    });
 
     if (this.isOnlineMatch && !this.mp.isHost) {
       this.mp.pushClientAction({ type: "attack", x: p.x, y: p.y, z: p.z, facing: p.facing, atk: this.getPlayerAtk(p) });
@@ -1063,7 +1070,10 @@ class ChibiFighterApp {
 
     this.playSoundUrl(p.sounds?.skill, 540, 0.16);
     const fxId = p.skillEffectId || "fx_skill";
-    this.spawnCustomEffect(fxId, p.x + p.facing * 45, p.y, (p.z || 0) + 24, "#38bdf8", 78);
+    this.spawnCustomEffect(fxId, p.x + p.facing * 45, p.y, (p.z || 0) + 24, "#38bdf8", 78, {
+      facing: p.facing,
+      sourceType: "player"
+    });
 
     const dmg = p.skillDamage > 0 ? p.skillDamage : this.getPlayerAtk(p) * 2.1;
     const range = p.skillRange || 130;
@@ -1367,6 +1377,9 @@ class ChibiFighterApp {
       intensity: Number(ef?.intensity ?? 1),
       loop: isLoop,
       loopCycles: isLoop ? 3 : 1,
+      facing: opts.facing || 1,
+      defaultFacing: ef?.defaultFacing || 1,
+      autoFlip: ef?.autoFlip !== false,
       spriteUrl: ef?.spriteUrl || "",
       offsetX: ef?.offsetX || 0,
       offsetY: ef?.offsetY || 0,
@@ -1457,6 +1470,8 @@ class ChibiFighterApp {
       traveled: 0,
       maxDist,
       color: ef?.color || (ownerType === "enemy" ? "#ef4444" : "#38bdf8"),
+      defaultFacing: ef?.defaultFacing || 1,
+      autoFlip: ef?.autoFlip !== false,
       spriteUrl: ef?.spriteUrl || "",
       offsetX: ef?.offsetX || 0,
       offsetY: ef?.offsetY || 0,
@@ -1502,21 +1517,30 @@ class ChibiFighterApp {
 
       const mag = Math.hypot(mx, my);
       if (mag > 0.05) {
-        const isRunning = mag > 0.78 || this.keys.has("shift");
         if (mag > 1) {
           mx /= mag;
           my /= mag;
         }
+        const newDir = Math.abs(mx) > 0.08 ? (mx >= 0 ? 1 : -1) : localP.facing;
+        if (newDir !== localP.lastMoveDir) {
+          localP.moveHoldMs = 0;
+          localP.lastMoveDir = newDir;
+        } else {
+          localP.moveHoldMs = (localP.moveHoldMs || 0) + dt * 1000;
+        }
+        // เดินปกติก่อน แล้วพอกดเดินทิศเดิมต่อเนื่องเกิน 450ms (หรือกด Shift) จะเปลี่ยนเป็นวิ่ง!
+        const isRunning = localP.moveHoldMs >= 450 || this.keys.has("shift");
         const spdBuff = now < (localP.speedBuffUntil || 0) ? localP.speedBuff || 0 : 0;
         const slowFactor = 1 - Math.min(0.65, (this.state.weather?.slowPct || 0) / 100);
-        const runMult = isRunning ? 1.32 : 1.0;
+        const runMult = isRunning ? 1.45 : 1.0;
         const spd = Math.max(40, ((localP.speed || 230) + spdBuff) * runMult * slowFactor);
         localP.x += mx * spd * dt;
         localP.y += my * (spd * 0.72) * dt;
-        if (Math.abs(mx) > 0.08) localP.facing = mx >= 0 ? 1 : -1;
+        localP.facing = newDir;
         localP.isMoving = true;
         localP.isRunning = isRunning;
       } else {
+        localP.moveHoldMs = 0;
         localP.isMoving = false;
         localP.isRunning = false;
       }
