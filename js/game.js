@@ -8,16 +8,18 @@
  * - Virtual Joystick (Pointer Events + pointer capture + rAF + deadzone)
  */
 
-import { isFirebaseConfigured } from "./firebase-config.js";
+import { db, isFirebaseConfigured, onValue, ref } from "./firebase-config.js";
 import {
   ARCHETYPES,
   SKILLS_META,
+  createDefaultHeadDataUrl,
   expNeededForLevel,
   grantExpToProfile,
   isPlayerNameAllowed,
   loadGameCatalog,
   loadGameSettings,
   loadPlayerProfile,
+  mergeGameSettings,
   savePlayerProfile
 } from "./game-data.js";
 import { HeadStudioController, loadActiveReactionHeads, loadSinglePlayerHeadUrl } from "./head-studio.js";
@@ -104,6 +106,20 @@ class ChibiFighterApp {
 
     this.catalog = await loadGameCatalog();
     this.settings = await loadGameSettings();
+
+    if (db) {
+      onValue(ref(db, "game_data/settings"), (snap) => {
+        this.settings = mergeGameSettings(snap.exists() ? snap.val() : null);
+        const allowHeadUpload = this.settings?.allowCustomHeadUpload !== false;
+        document.getElementById("btn-open-head-studio")?.classList.toggle("hidden", !allowHeadUpload);
+        if (!allowHeadUpload) {
+          this.headStudio?.close();
+        }
+        if (!this.battleActive) {
+          this.renderLobbyPreview();
+        }
+      });
+    }
 
     const savedClass = this.catalog.players[this.profile.selectedClassId];
     if (savedClass?.archetype) {
@@ -493,12 +509,19 @@ class ChibiFighterApp {
     return allowed;
   }
 
+  getEffectiveHeadUrl() {
+    if (this.settings?.allowCustomHeadUpload === false) {
+      return createDefaultHeadDataUrl({ mood: "idle", accessory: "goggles" });
+    }
+    return loadSinglePlayerHeadUrl();
+  }
+
   renderLobbyPreview() {
     const canvas = document.getElementById("lobby-preview-canvas");
     if (!canvas || !this.catalog) return;
     const ctx = canvas.getContext("2d");
     const cls = this.catalog.players[this.profile.selectedClassId];
-    const headUrl = loadSinglePlayerHeadUrl();
+    const headUrl = this.getEffectiveHeadUrl();
 
     const nowSec = performance.now() / 1000;
     const cycle = ["walk", "attack", "hurt"];
@@ -587,7 +610,7 @@ class ChibiFighterApp {
       return;
     }
     try {
-      const headUrl = loadSinglePlayerHeadUrl();
+      const headUrl = this.getEffectiveHeadUrl();
       await this.mp.createRoom(
         {
           playerName: this.profile.name,
@@ -609,7 +632,7 @@ class ChibiFighterApp {
       return;
     }
     try {
-      const headUrl = loadSinglePlayerHeadUrl();
+      const headUrl = this.getEffectiveHeadUrl();
       await this.mp.joinRoom(
         code,
         {
@@ -762,7 +785,7 @@ class ChibiFighterApp {
       autoFlip: cls.autoFlip !== false,
       sounds: cls.sounds || null,
       actionState: "idle",
-      headUrl: heads.urls.idle,
+      headUrl: this.getEffectiveHeadUrl(),
       headTransform: cls.headTransform,
       reaction: "idle",
       hitCount: 0,
